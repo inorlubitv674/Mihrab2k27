@@ -1,0 +1,122 @@
+{
+  "entities": {
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user location, timezone, Adhan calculation, Hijri offset, Qaza coupling, and reminder settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "locationMode": { "type": "string", "enum": ["GPS", "MANUAL"] },
+        "cityLabel": { "type": "string", "description": "Display name of selected city or coordinates." },
+        "latitude": { "type": "number", "description": "Latitude in decimal degrees (-90..90)." },
+        "longitude": { "type": "number", "description": "Longitude in decimal degrees (-180..180)." },
+        "timezoneId": { "type": "string", "description": "IANA timezone ID used to format solar day prayer times." },
+        "countryCode": { "type": "string", "description": "ISO 3166-1 alpha-2 country code for default calculation method." },
+        "calculationMethod": { "type": "string", "enum": ["MWL", "ISNA", "UMM_AL_QURA", "EGYPTIAN", "KARACHI"] },
+        "madhab": { "type": "string", "enum": ["SHAFI", "HANAFI"] },
+        "highLatitudeRule": { "type": "string", "enum": ["MIDDLE_OF_THE_NIGHT", "SEVENTH_OF_THE_NIGHT", "TWILIGHT_ANGLE"] },
+        "prayerAdjustments": { "type": "object", "description": "Per-prayer minute adjustments (-30..30)." },
+        "hijriOffsetDays": { "type": "integer", "description": "Manual moon-sighting offset (-2..2 days)." },
+        "autoTrackQaza": { "type": "boolean", "description": "Automatically adjust Qaza counts when daily prayers move to/from MISSED." },
+        "remindersEnabled": { "type": "boolean" },
+        "perPrayerReminders": { "type": "object", "description": "Boolean reminder toggles per prayer." },
+        "leadTimeMinutes": { "type": "integer", "enum": [0, 10, 15] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Written via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "locationMode",
+        "cityLabel",
+        "latitude",
+        "longitude",
+        "timezoneId",
+        "countryCode",
+        "calculationMethod",
+        "madhab",
+        "highLatitudeRule",
+        "prayerAdjustments",
+        "hijriOffsetDays",
+        "autoTrackQaza",
+        "remindersEnabled",
+        "perPrayerReminders",
+        "leadTimeMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrayerLog": {
+      "title": "PrayerLog",
+      "description": "Daily record of the five obligatory prayers keyed by local yyyy-MM-dd date.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string", "description": "ISO local date yyyy-MM-dd matching document ID." },
+        "statuses": { "type": "object", "description": "Map of fajr/dhuhr/asr/maghrib/isha to UNLOGGED|ON_TIME|LATE|MISSED." },
+        "jamaahFlags": { "type": "object", "description": "Map of fajr/dhuhr/asr/maghrib/isha to boolean." },
+        "completedCount": { "type": "integer", "description": "Count of ON_TIME or LATE prayers (0..5)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "dateKey", "statuses", "jamaahFlags", "completedCount", "createdAt", "updatedAt"]
+    },
+    "QazaLedger": {
+      "title": "QazaLedger",
+      "description": "Per-prayer missed prayer debt counts and lifetime made-up count.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "remaining": { "type": "object", "description": "Map of fajr/dhuhr/asr/maghrib/isha to non-negative integers." },
+        "totalMadeUp": { "type": "integer", "description": "Lifetime count of completed Qaza prayers." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "remaining", "totalMadeUp", "createdAt", "updatedAt"]
+    },
+    "TasbihState": {
+      "title": "TasbihState",
+      "description": "Digital Tasbih active counter, round count, lifetime total, and custom presets.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "selectedPresetId": { "type": "string" },
+        "currentCount": { "type": "integer" },
+        "targetCount": { "type": "integer" },
+        "roundsCompleted": { "type": "integer" },
+        "lifetimeTotal": { "type": "integer" },
+        "customPresets": { "type": "array", "description": "Bounded list (<= 15) of custom dhikr presets." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Written via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "selectedPresetId",
+        "currentCount",
+        "targetCount",
+        "roundsCompleted",
+        "lifetimeTotal",
+        "customPresets",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/preferences": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Stores each authenticated user's location, Adhan calculation, and reminder preferences."
+    },
+    "/users/{userId}/prayerLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/PrayerLog" },
+      "description": "Daily prayer logs for each user keyed by yyyy-MM-dd."
+    },
+    "/users/{userId}/qaza/ledger": {
+      "schema": { "$ref": "#/entities/QazaLedger" },
+      "description": "Atomic Qaza missed-prayer makeup ledger for each user."
+    },
+    "/users/{userId}/tasbih/state": {
+      "schema": { "$ref": "#/entities/TasbihState" },
+      "description": "Synced digital Tasbih state and custom dhikr presets for each user."
+    }
+  }
+}

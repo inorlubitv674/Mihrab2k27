@@ -1,0 +1,248 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core identity & type helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string &&
+             dateKey.size() == 10 &&
+             dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function hasAllPrayerKeys(m) {
+      return m is map &&
+             m.keys().hasAll(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']) &&
+             m.keys().hasOnly(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']);
+    }
+
+    function isValidStatus(s) {
+      return s in ['UNLOGGED', 'ON_TIME', 'LATE', 'MISSED'];
+    }
+
+    function isValidPrayerStatuses(m) {
+      return hasAllPrayerKeys(m) &&
+             isValidStatus(m.fajr) &&
+             isValidStatus(m.dhuhr) &&
+             isValidStatus(m.asr) &&
+             isValidStatus(m.maghrib) &&
+             isValidStatus(m.isha);
+    }
+
+    function isValidPrayerBools(m) {
+      return hasAllPrayerKeys(m) &&
+             m.fajr is bool &&
+             m.dhuhr is bool &&
+             m.asr is bool &&
+             m.maghrib is bool &&
+             m.isha is bool;
+    }
+
+    function isValidAdjustment(n) {
+      return n is int && n >= -30 && n <= 30;
+    }
+
+    function isValidPrayerAdjustments(m) {
+      return hasAllPrayerKeys(m) &&
+             isValidAdjustment(m.fajr) &&
+             isValidAdjustment(m.dhuhr) &&
+             isValidAdjustment(m.asr) &&
+             isValidAdjustment(m.maghrib) &&
+             isValidAdjustment(m.isha);
+    }
+
+    function isValidQazaCount(n) {
+      return n is int && n >= 0 && n <= 50000;
+    }
+
+    function isValidQazaRemaining(m) {
+      return hasAllPrayerKeys(m) &&
+             isValidQazaCount(m.fajr) &&
+             isValidQazaCount(m.dhuhr) &&
+             isValidQazaCount(m.asr) &&
+             isValidQazaCount(m.maghrib) &&
+             isValidQazaCount(m.isha);
+    }
+
+    // Entity validators
+    function isValidUserPreferences(data, userId) {
+      return data.userId == userId &&
+             data.locationMode in ['GPS', 'MANUAL'] &&
+             data.cityLabel is string && data.cityLabel.size() >= 1 && data.cityLabel.size() <= 80 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.timezoneId is string && data.timezoneId.size() >= 1 && data.timezoneId.size() <= 64 &&
+             data.countryCode is string && data.countryCode.size() <= 8 &&
+             data.calculationMethod in ['MWL', 'ISNA', 'UMM_AL_QURA', 'EGYPTIAN', 'KARACHI'] &&
+             data.madhab in ['SHAFI', 'HANAFI'] &&
+             data.highLatitudeRule in ['MIDDLE_OF_THE_NIGHT', 'SEVENTH_OF_THE_NIGHT', 'TWILIGHT_ANGLE'] &&
+             isValidPrayerAdjustments(data.prayerAdjustments) &&
+             data.hijriOffsetDays is int && data.hijriOffsetDays >= -2 && data.hijriOffsetDays <= 2 &&
+             data.autoTrackQaza is bool &&
+             data.remindersEnabled is bool &&
+             isValidPrayerBools(data.perPrayerReminders) &&
+             data.leadTimeMinutes in [0, 10, 15] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPrayerLog(data, userId, dateKey) {
+      return data.userId == userId &&
+             data.dateKey == dateKey &&
+             isValidDateKey(data.dateKey) &&
+             isValidPrayerStatuses(data.statuses) &&
+             isValidPrayerBools(data.jamaahFlags) &&
+             data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 5 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidQazaLedger(data, userId) {
+      return data.userId == userId &&
+             isValidQazaRemaining(data.remaining) &&
+             data.totalMadeUp is int && data.totalMadeUp >= 0 && data.totalMadeUp <= 250000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTasbihState(data, userId) {
+      return data.userId == userId &&
+             data.selectedPresetId is string && data.selectedPresetId.size() >= 1 && data.selectedPresetId.size() <= 64 &&
+             data.currentCount is int && data.currentCount >= 0 && data.currentCount <= 1000000 &&
+             data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 10000 &&
+             data.roundsCompleted is int && data.roundsCompleted >= 0 && data.roundsCompleted <= 1000000 &&
+             data.lifetimeTotal is int && data.lifetimeTotal >= 0 && data.lifetimeTotal <= 10000000 &&
+             data.customPresets is list && data.customPresets.size() <= 15 &&
+             (data.customPresets.size() == 0 || data.customPresets[0] is map) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. User preferences document
+    match /users/{userId}/settings/preferences {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'locationMode', 'cityLabel', 'latitude', 'longitude',
+                         'timezoneId', 'countryCode', 'calculationMethod', 'madhab',
+                         'highLatitudeRule', 'prayerAdjustments', 'hijriOffsetDays',
+                         'autoTrackQaza', 'remindersEnabled', 'perPrayerReminders',
+                         'leadTimeMinutes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'locationMode', 'cityLabel', 'latitude', 'longitude',
+                         'timezoneId', 'countryCode', 'calculationMethod', 'madhab',
+                         'highLatitudeRule', 'prayerAdjustments', 'hijriOffsetDays',
+                         'autoTrackQaza', 'remindersEnabled', 'perPrayerReminders',
+                         'leadTimeMinutes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserPreferences(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidUserPreferences(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'locationMode', 'cityLabel', 'latitude', 'longitude',
+                         'timezoneId', 'countryCode', 'calculationMethod', 'madhab',
+                         'highLatitudeRule', 'prayerAdjustments', 'hijriOffsetDays',
+                         'autoTrackQaza', 'remindersEnabled', 'perPrayerReminders',
+                         'leadTimeMinutes', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId);
+    }
+
+    // 2. Daily prayer logs subcollection
+    match /users/{userId}/prayerLogs/{dateKey} {
+      allow get: if isOwner(userId) && isValidDateKey(dateKey);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidDateKey(dateKey) &&
+                       incoming().keys().hasAll([
+                         'userId', 'dateKey', 'statuses', 'jamaahFlags',
+                         'completedCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'dateKey', 'statuses', 'jamaahFlags',
+                         'completedCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPrayerLog(incoming(), userId, dateKey);
+      allow update: if isOwner(userId) &&
+                       isValidDateKey(dateKey) &&
+                       isValidPrayerLog(incoming(), userId, dateKey) &&
+                       incoming().userId == existing().userId &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'statuses', 'jamaahFlags', 'completedCount', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidDateKey(dateKey);
+    }
+
+    // 3. Qaza missed-prayer ledger
+    match /users/{userId}/qaza/ledger {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'remaining', 'totalMadeUp', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'remaining', 'totalMadeUp', 'createdAt', 'updatedAt']) &&
+                       isValidQazaLedger(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidQazaLedger(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'remaining', 'totalMadeUp', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId);
+    }
+
+    // 4. Digital Tasbih synced state
+    match /users/{userId}/tasbih/state {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'selectedPresetId', 'currentCount', 'targetCount',
+                         'roundsCompleted', 'lifetimeTotal', 'customPresets',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'selectedPresetId', 'currentCount', 'targetCount',
+                         'roundsCompleted', 'lifetimeTotal', 'customPresets',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTasbihState(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidTasbihState(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'selectedPresetId', 'currentCount', 'targetCount',
+                         'roundsCompleted', 'lifetimeTotal', 'customPresets',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId);
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Mihrab",
+  "description": "A serene daily Namaz tracker with Adhan prayer times, local reminders, streak analytics, Qaza makeup ledger, Qibla compass, digital Tasbih, and cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

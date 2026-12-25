@@ -1,6 +1,8 @@
 package com.example.reminders
 
 import android.content.Context
+import androidx.core.content.edit
+import com.example.data.AppThemeMode
 import com.example.data.AsrSchool
 import com.example.data.CalcMethod
 import com.example.data.HighLatRule
@@ -24,6 +26,7 @@ object LocalPreferencesCache {
     private const val KEY_CHANNEL_VERSION = "notification_channel_version"
     private const val KEY_TODAY_LOG_DATE = "widget_today_date"
     private const val KEY_TOUR_COMPLETED = "onboarding_tour_completed"
+    private const val KEY_THEME_MODE = "app_theme_mode"
 
     const val RINGTONE_SILENT_URI = ""
 
@@ -38,7 +41,7 @@ object LocalPreferencesCache {
 
     fun save(context: Context, prefs: UserPreferences) {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        sp.edit().apply {
+        sp.edit {
             putString("locationMode", prefs.locationMode.name)
             putString("cityLabel", prefs.cityLabel)
             putString("lat", prefs.latitude.toString())
@@ -55,7 +58,7 @@ object LocalPreferencesCache {
                 putInt("adj_${p.key}", prefs.adjustmentFor(p))
                 putBoolean("rem_${p.key}", prefs.isReminderOn(p))
             }
-        }.apply()
+        }
     }
 
     fun load(context: Context): UserPreferences? {
@@ -84,12 +87,12 @@ object LocalPreferencesCache {
     fun saveRingtone(context: Context, uriString: String?, title: String?): Int {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val nextVersion = sp.getInt(KEY_CHANNEL_VERSION, 0) + 1
-        sp.edit()
-            .putBoolean(KEY_RINGTONE_SET, uriString != null)
-            .putString(KEY_RINGTONE_URI, uriString)
-            .putString(KEY_RINGTONE_TITLE, title)
-            .putInt(KEY_CHANNEL_VERSION, nextVersion)
-            .apply()
+        sp.edit {
+            putBoolean(KEY_RINGTONE_SET, uriString != null)
+            putString(KEY_RINGTONE_URI, uriString)
+            putString(KEY_RINGTONE_TITLE, title)
+            putInt(KEY_CHANNEL_VERSION, nextVersion)
+        }
         return nextVersion
     }
 
@@ -109,13 +112,13 @@ object LocalPreferencesCache {
 
     fun saveTodayLog(context: Context, dateKey: String, log: PrayerLog?) {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        sp.edit().apply {
+        sp.edit {
             putString(KEY_TODAY_LOG_DATE, dateKey)
             Prayer.entries.forEach { p ->
                 val status = log?.statusOf(p) ?: PrayerStatus.UNLOGGED
                 putString("widget_status_${p.key}", status.name)
             }
-        }.apply()
+        }
     }
 
     fun loadTodayStatuses(context: Context, expectedDateKey: String): Map<Prayer, PrayerStatus> {
@@ -128,6 +131,26 @@ object LocalPreferencesCache {
         }
     }
 
+    fun updateTodayPrayerStatus(
+        context: Context,
+        dateKey: String,
+        prayer: Prayer,
+        status: PrayerStatus
+    ) {
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val isNewDay = sp.getString(KEY_TODAY_LOG_DATE, null) != dateKey
+        sp.edit {
+            if (isNewDay) {
+                putString(KEY_TODAY_LOG_DATE, dateKey)
+                Prayer.entries.forEach { p ->
+                    putString("widget_status_${p.key}", if (p == prayer) status.name else PrayerStatus.UNLOGGED.name)
+                }
+            } else {
+                putString("widget_status_${prayer.key}", status.name)
+            }
+        }
+    }
+
     fun hasCompletedTour(context: Context): Boolean {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return sp.getBoolean(KEY_TOUR_COMPLETED, false)
@@ -135,6 +158,16 @@ object LocalPreferencesCache {
 
     fun setTourCompleted(context: Context, completed: Boolean = true) {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        sp.edit().putBoolean(KEY_TOUR_COMPLETED, completed).apply()
+        sp.edit { putBoolean(KEY_TOUR_COMPLETED, completed) }
+    }
+
+    fun loadThemeMode(context: Context): AppThemeMode {
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return AppThemeMode.safeValueOf(sp.getString(KEY_THEME_MODE, null))
+    }
+
+    fun saveThemeMode(context: Context, mode: AppThemeMode) {
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit { putString(KEY_THEME_MODE, mode.name) }
     }
 }

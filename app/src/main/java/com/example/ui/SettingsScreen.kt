@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -55,6 +56,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -73,12 +77,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.example.data.AppThemeMode
 import com.example.data.AsrSchool
 import com.example.data.CalcMethod
 import com.example.data.CityPreset
@@ -91,12 +97,13 @@ import com.example.reminders.PrayerReminderScheduler
 import com.example.ui.theme.MihrabTheme
 import com.example.ui.theme.TabularNumeralStyle
 import com.google.firebase.auth.FirebaseUser
-import java.util.Locale
 
 @Composable
 fun SettingsScreen(
     user: FirebaseUser?,
     prefs: UserPreferences,
+    themeMode: AppThemeMode,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     isFetchingGps: Boolean,
     onRefreshGps: () -> Unit,
     onSelectCity: (CityPreset) -> Unit,
@@ -112,6 +119,7 @@ fun SettingsScreen(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val locale = LocalLocale.current.platformLocale
     var showCityPicker by remember { mutableStateOf(false) }
     var showCustomCoords by remember { mutableStateOf(false) }
 
@@ -270,6 +278,33 @@ fun SettingsScreen(
                 }
             }
 
+            // Appearance Card (Light / Dark / System)
+            item(key = "appearance", contentType = "appearance") {
+                SettingsCard(title = "Appearance", icon = Icons.Outlined.Palette) {
+                    Text(
+                        text = "Choose how Mihrab looks across all screens.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        AppThemeMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = themeMode == mode,
+                                onClick = { onSelectThemeMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = AppThemeMode.entries.size
+                                ),
+                                modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(mode.label)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Location & Timezone Card
             item(key = "location", contentType = "location") {
                 SettingsCard(title = "Location & Timezone", icon = Icons.Outlined.LocationOn) {
@@ -280,7 +315,7 @@ fun SettingsScreen(
                     )
                     Text(
                         text = String.format(
-                            Locale.getDefault(),
+                            locale,
                             "%.3f°, %.3f°  ·  %s (%s)",
                             prefs.latitude,
                             prefs.longitude,
@@ -394,7 +429,7 @@ fun SettingsScreen(
                     // Hijri moon-sighting offset (-2..+2)
                     AdjustmentStepperRow(
                         label = "Hijri Date Offset",
-                        valueText = String.format(Locale.getDefault(), "%+d d", prefs.hijriOffsetDays),
+                        valueText = String.format(locale, "%+d d", prefs.hijriOffsetDays),
                         onMinus = { onUpdateHijriOffset(prefs.hijriOffsetDays - 1) },
                         onPlus = { onUpdateHijriOffset(prefs.hijriOffsetDays + 1) },
                         minusEnabled = prefs.hijriOffsetDays > -2,
@@ -407,7 +442,7 @@ fun SettingsScreen(
                         val adj = prefs.adjustmentFor(prayer)
                         AdjustmentStepperRow(
                             label = prayer.displayName,
-                            valueText = String.format(Locale.getDefault(), "%+d m", adj),
+                            valueText = String.format(locale, "%+d m", adj),
                             onMinus = { onUpdateAdjustment(prayer, adj - 1) },
                             onPlus = { onUpdateAdjustment(prayer, adj + 1) },
                             minusEnabled = adj > -30,

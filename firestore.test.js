@@ -380,3 +380,52 @@ test("Merge-set create/update parity mirrors MihrabRepository and rejects partia
   );
 });
 
+test("Prayer logs validate optional excused flag and bounded reflection notes", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts1 = pastDate(5000);
+  const ts2 = pastDate(1000);
+  const emptyNotes = { fajr: "", dhuhr: "", asr: "", maghrib: "", isha: "" };
+
+  const logRef = aliceDb.doc(`users/${ALICE_UID}/prayerLogs/2026-12-20`);
+  await assertSucceeds(
+    logRef.set(
+      makePrayerLog(ALICE_UID, "2026-12-20", {
+        excused: true,
+        notes: { ...emptyNotes, fajr: "Prayed peacefully while traveling." },
+        createdAt: ts1,
+        updatedAt: ts1,
+      }),
+      { merge: true }
+    )
+  );
+
+  // Merge update for single note and toggling excused off succeeds
+  await assertSucceeds(
+    logRef.set(
+      {
+        userId: ALICE_UID,
+        dateKey: "2026-12-20",
+        excused: false,
+        notes: { dhuhr: "Calm focus during Dhuhr." },
+        updatedAt: ts2,
+      },
+      { merge: true }
+    )
+  );
+
+  // Invalid note length (> 240 chars) is rejected
+  await assertFails(
+    logRef.update({
+      "notes.fajr": "a".repeat(241),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Non-boolean excused value is rejected
+  await assertFails(
+    logRef.update({
+      excused: "yes",
+      updatedAt: pastDate(500),
+    })
+  );
+});

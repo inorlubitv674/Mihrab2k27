@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_schedule_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget_emerald"
-    android:orientation="vertical"
     android:paddingLeft="14dp"
     android:paddingTop="12dp"
     android:paddingRight="14dp"
@@ -12,8 +11,10 @@
 
     <!-- Header -->
     <LinearLayout
+        android:id="@+id/widget_sched_header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_alignParentTop="true"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -29,7 +30,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Mihrab · Daily Prayers"
+                android:text="@string/widget_sched_title_default"
                 android:textColor="#FFFAF6EF"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -40,9 +41,9 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Makkah · Hijri"
+                android:text="@string/widget_subtitle_default"
                 android:textColor="#FFD6AE5A"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
@@ -55,7 +56,7 @@
             android:paddingTop="2dp"
             android:paddingRight="8dp"
             android:paddingBottom="2dp"
-            android:text="0/5"
+            android:text="@string/widget_progress_default"
             android:textColor="#FFF4EFE6"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -75,9 +76,9 @@
     <!-- 5-Prayer Strip -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
+        android:layout_height="match_parent"
+        android:layout_below="@id/widget_sched_header"
         android:layout_marginTop="10dp"
-        android:layout_weight="1"
         android:baselineAligned="false"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -101,9 +102,9 @@
                 android:id="@+id/label_fajr"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Fajr"
+                android:text="@string/widget_prayer_fajr"
                 android:textColor="#CCF4EFE6"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -111,7 +112,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="05:12"
+                android:text="@string/widget_time_fajr_24h"
                 android:textColor="#FFFAF6EF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -121,9 +122,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="·"
+                android:text="@string/widget_mark_default"
                 android:textColor="#99FAF6EF"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- Dhuhr -->
@@ -145,9 +146,9 @@
                 android:id="@+id/label_dhuhr"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Dhuhr"
+                android:text="@string/widget_prayer_dhuhr"
                 android:textColor="#CCF4EFE6"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -155,7 +156,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="12:30"
+                android:text="@string/widget_time_dhuhr_24h"
                 android:textColor="#FFFAF6EF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -165,9 +166,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="·"
+                android:text="@string/widget_mark_default"
                 android:textColor="#99FAF6EF"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- Asr -->
@@ -189,9 +190,9 @@
                 android:id="@+id/label_asr"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Asr"
+                android:text="@string/widget_prayer_asr"
                 android:textColor="#CCF4EFE6"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -199,7 +200,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="15:45"
+                android:text="@string/widget_time_asr_24h"
                 android:textColor="#FFFAF6EF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -209,9 +210,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="·"
+                android:text="@string/widget_mark_default"
                 android:textColor="#99FAF6EF"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- Maghrib -->
@@ -233,9 +234,9 @@
                 android:id="@+id/label_maghrib"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Maghrib"
+                android:text="@string/widget_prayer_maghrib"
                 android:textColor="#CCF4EFE6"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -243,7 +244,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="18:15"
+                android:text="@string/widget_time_maghrib_24h"
                 android:textColor="#FFFAF6EF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -253,9 +254,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="·"
+                android:text="@string/widget_mark_default"
                 android:textColor="#99FAF6EF"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <!-- Isha -->
@@ -276,9 +277,9 @@
                 android:id="@+id/label_isha"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Isha"
+                android:text="@string/widget_prayer_isha"
                 android:textColor="#CCF4EFE6"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -286,7 +287,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="19:45"
+                android:text="@string/widget_time_isha_24h"
                 android:textColor="#FFFAF6EF"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -296,10 +297,10 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="·"
+                android:text="@string/widget_mark_default"
                 android:textColor="#99FAF6EF"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
-</LinearLayout>
+</RelativeLayout>

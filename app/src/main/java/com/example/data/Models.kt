@@ -62,6 +62,17 @@ enum class AsrSchool(val label: String) {
     }
 }
 
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark");
+
+    companion object {
+        fun safeValueOf(raw: String?): AppThemeMode =
+            entries.firstOrNull { it.name == raw } ?: SYSTEM
+    }
+}
+
 enum class HighLatRule(val label: String) {
     MIDDLE_OF_THE_NIGHT("Middle of the Night"),
     SEVENTH_OF_THE_NIGHT("Seventh of the Night"),
@@ -114,13 +125,18 @@ data class PrayerLog(
     val statuses: Map<Prayer, PrayerStatus> = Prayer.entries.associateWith { PrayerStatus.UNLOGGED },
     val jamaahFlags: Map<Prayer, Boolean> = Prayer.entries.associateWith { false },
     val completedCount: Int = 0,
+    val excused: Boolean = false,
+    val notes: Map<Prayer, String> = Prayer.entries.associateWith { "" },
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
     fun statusOf(prayer: Prayer): PrayerStatus = statuses[prayer] ?: PrayerStatus.UNLOGGED
     fun isJamaah(prayer: Prayer): Boolean = jamaahFlags[prayer] ?: false
+    fun noteFor(prayer: Prayer): String = notes[prayer].orEmpty()
 
     companion object {
+        const val MAX_NOTE_LENGTH = 240
+
         fun computeCompletedCount(statuses: Map<Prayer, PrayerStatus>): Int =
             Prayer.entries.count { (statuses[it] ?: PrayerStatus.UNLOGGED).countsAsDone }
 

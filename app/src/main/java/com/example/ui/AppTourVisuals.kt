@@ -24,8 +24,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -266,7 +266,7 @@ private fun QazaLedgerVisual() {
             }
             Surface(color = Color.White.copy(alpha = 0.14f), shape = RoundedCornerShape(10.dp)) {
                 Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Undo, contentDescription = null, tint = gold, modifier = Modifier.size(14.dp))
+                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, tint = gold, modifier = Modifier.size(14.dp))
                     Text("Undo anytime", style = MaterialTheme.typography.labelSmall, color = gold)
                 }
             }

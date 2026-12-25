@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import com.example.data.Prayer
 import com.example.data.UserPreferences
 import com.example.domain.PrayerTimeCalculator
@@ -22,6 +23,10 @@ object PrayerReminderScheduler {
     const val EXTRA_PRAYER_KEY = "extra_prayer_key"
     const val EXTRA_LEAD_MINUTES = "extra_lead_minutes"
     const val EXTRA_FORMATTED_TIME = "extra_formatted_time"
+    const val EXTRA_DATE_KEY = "extra_date_key"
+    const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+    const val EXTRA_IS_SNOOZE = "extra_is_snooze"
+    const val DEFAULT_SNOOZE_MINUTES = 15
 
     fun activeChannelId(context: Context): String {
         val version = LocalPreferencesCache.getChannelVersion(context)
@@ -33,7 +38,7 @@ object PrayerReminderScheduler {
         val setting = LocalPreferencesCache.loadRingtone(context)
         return when {
             setting.isSilent -> null
-            !setting.uriString.isNullOrBlank() -> runCatching { Uri.parse(setting.uriString) }
+            !setting.uriString.isNullOrBlank() -> runCatching { setting.uriString.toUri() }
                 .getOrElse { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) }
             else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         }
@@ -173,7 +178,48 @@ object PrayerReminderScheduler {
         val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
         Prayer.entries.forEach { prayer ->
             alarmManager.cancel(buildPendingIntent(appContext, prayer, 0, ""))
+            alarmManager.cancel(buildSnoozePendingIntent(appContext, prayer, "", ""))
         }
+    }
+
+    /**
+     * Schedules a one-off snooze alert without overwriting tomorrow's recurring prayer alarm.
+     */
+    fun scheduleSnooze(
+        context: Context,
+        prayer: Prayer,
+        formattedTime: String,
+        dateKey: String,
+        minutes: Int = DEFAULT_SNOOZE_MINUTES
+    ) {
+        val appContext = context.applicationContext
+        ensureNotificationChannel(appContext)
+        val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
+        val triggerAtMillis = System.currentTimeMillis() + minutes.coerceIn(1, 120) * 60_000L
+        val pi = buildSnoozePendingIntent(appContext, prayer, formattedTime, dateKey)
+        scheduleExactOrFallback(alarmManager, triggerAtMillis, pi, appContext)
+    }
+
+    private fun buildSnoozePendingIntent(
+        context: Context,
+        prayer: Prayer,
+        formattedTime: String,
+        dateKey: String
+    ): PendingIntent {
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            action = "com.example.ACTION_PRAYER_SNOOZE_${prayer.name}"
+            putExtra(EXTRA_PRAYER_KEY, prayer.key)
+            putExtra(EXTRA_LEAD_MINUTES, 0)
+            putExtra(EXTRA_FORMATTED_TIME, formattedTime)
+            putExtra(EXTRA_DATE_KEY, dateKey)
+            putExtra(EXTRA_IS_SNOOZE, true)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            prayer.ordinal + 4000,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun scheduleExactOrFallback(

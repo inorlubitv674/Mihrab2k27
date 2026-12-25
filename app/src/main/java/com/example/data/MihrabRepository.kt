@@ -348,6 +348,8 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                         p.key to if (p == prayer && !newStatus.countsAsDone) false else displayedLog.isJamaah(p)
                     },
                     "completedCount" to completedCount,
+                    "excused" to displayedLog.excused,
+                    "notes" to Prayer.entries.associate { p -> p.key to displayedLog.noteFor(p).take(PrayerLog.MAX_NOTE_LENGTH) },
                     "createdAt" to ts,
                     "updatedAt" to ts
                 )
@@ -439,6 +441,8 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                         p.key to if (p == prayer) isJamaah else displayedLog.isJamaah(p)
                     },
                     "completedCount" to completedCount,
+                    "excused" to displayedLog.excused,
+                    "notes" to Prayer.entries.associate { p -> p.key to displayedLog.noteFor(p).take(PrayerLog.MAX_NOTE_LENGTH) },
                     "createdAt" to ts,
                     "updatedAt" to ts
                 )
@@ -454,6 +458,113 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                         map["statuses"] = mapOf(prayer.key to PrayerStatus.ON_TIME.name)
                     }
                 }
+            }
+            logRef.set(fields, SetOptions.merge()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (markedLogCreated && !serverLogDates.contains(dateKey)) knownLogDates.remove(dateKey)
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Marks a day as excused/travel so it protects streaks without inflating Qaza or
+     * penalizing the 30-day completion denominator.
+     */
+    suspend fun setDayExcused(
+        dateKey: String,
+        excused: Boolean,
+        displayedLog: PrayerLog = PrayerLog.emptyFor("", dateKey)
+    ): Result<Unit> {
+        var path = "users/unauthenticated/prayerLogs/$dateKey"
+        var markedLogCreated = false
+        return try {
+            val uid = requireUserId()
+            require(DATE_KEY_REGEX.matches(dateKey)) { "Invalid dateKey format: $dateKey" }
+            val logRef = logsCol(uid).document(dateKey)
+            path = logRef.path
+
+            val logExists = ensureLogExists(logRef, dateKey)
+            if (!logExists) markedLogCreated = knownLogDates.add(dateKey)
+            val ts = FieldValue.serverTimestamp()
+
+            val fields = if (!logExists) {
+                mapOf<String, Any>(
+                    "userId" to uid,
+                    "dateKey" to dateKey,
+                    "statuses" to Prayer.entries.associate { p -> p.key to displayedLog.statusOf(p).name },
+                    "jamaahFlags" to Prayer.entries.associate { p -> p.key to displayedLog.isJamaah(p) },
+                    "completedCount" to PrayerLog.computeCompletedCount(displayedLog.statuses),
+                    "excused" to excused,
+                    "notes" to Prayer.entries.associate { p -> p.key to displayedLog.noteFor(p).take(PrayerLog.MAX_NOTE_LENGTH) },
+                    "createdAt" to ts,
+                    "updatedAt" to ts
+                )
+            } else {
+                mapOf<String, Any>(
+                    "userId" to uid,
+                    "dateKey" to dateKey,
+                    "excused" to excused,
+                    "updatedAt" to ts
+                )
+            }
+            logRef.set(fields, SetOptions.merge()).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (markedLogCreated && !serverLogDates.contains(dateKey)) knownLogDates.remove(dateKey)
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Saves a short reflection note (up to 240 chars) for a specific prayer on [dateKey].
+     */
+    suspend fun setPrayerNote(
+        dateKey: String,
+        prayer: Prayer,
+        note: String,
+        displayedLog: PrayerLog = PrayerLog.emptyFor("", dateKey)
+    ): Result<Unit> {
+        var path = "users/unauthenticated/prayerLogs/$dateKey"
+        var markedLogCreated = false
+        return try {
+            val uid = requireUserId()
+            require(DATE_KEY_REGEX.matches(dateKey)) { "Invalid dateKey format: $dateKey" }
+            val logRef = logsCol(uid).document(dateKey)
+            path = logRef.path
+            val cleanNote = note.trim().take(PrayerLog.MAX_NOTE_LENGTH)
+
+            val logExists = ensureLogExists(logRef, dateKey)
+            if (!logExists) markedLogCreated = knownLogDates.add(dateKey)
+            val ts = FieldValue.serverTimestamp()
+
+            val fields = if (!logExists) {
+                mapOf<String, Any>(
+                    "userId" to uid,
+                    "dateKey" to dateKey,
+                    "statuses" to Prayer.entries.associate { p -> p.key to displayedLog.statusOf(p).name },
+                    "jamaahFlags" to Prayer.entries.associate { p -> p.key to displayedLog.isJamaah(p) },
+                    "completedCount" to PrayerLog.computeCompletedCount(displayedLog.statuses),
+                    "excused" to displayedLog.excused,
+                    "notes" to Prayer.entries.associate { p ->
+                        p.key to if (p == prayer) cleanNote else displayedLog.noteFor(p).take(PrayerLog.MAX_NOTE_LENGTH)
+                    },
+                    "createdAt" to ts,
+                    "updatedAt" to ts
+                )
+            } else {
+                mapOf<String, Any>(
+                    "userId" to uid,
+                    "dateKey" to dateKey,
+                    "notes" to mapOf(prayer.key to cleanNote),
+                    "updatedAt" to ts
+                )
             }
             logRef.set(fields, SetOptions.merge()).await()
             Result.success(Unit)
@@ -809,11 +920,15 @@ class MihrabRepository(private val db: FirebaseFirestore) {
         val data = snap.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return PrayerLog.emptyFor(uid, snap.id)
         val statusRaw = data["statuses"] as? Map<*, *>
         val jamaahRaw = data["jamaahFlags"] as? Map<*, *>
+        val notesRaw = data["notes"] as? Map<*, *>
         val statuses = Prayer.entries.associateWith { p ->
             PrayerStatus.safeValueOf(statusRaw?.get(p.key) as? String)
         }
         val jamaah = Prayer.entries.associateWith { p ->
             (jamaahRaw?.get(p.key) as? Boolean) ?: false
+        }
+        val notes = Prayer.entries.associateWith { p ->
+            ((notesRaw?.get(p.key) as? String) ?: "").take(PrayerLog.MAX_NOTE_LENGTH)
         }
         return PrayerLog(
             userId = (data["userId"] as? String) ?: uid,
@@ -821,6 +936,8 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             statuses = statuses,
             jamaahFlags = jamaah,
             completedCount = PrayerLog.computeCompletedCount(statuses),
+            excused = (data["excused"] as? Boolean) ?: false,
+            notes = notes,
             createdAt = data["createdAt"] as? com.google.firebase.Timestamp,
             updatedAt = data["updatedAt"] as? com.google.firebase.Timestamp
         )

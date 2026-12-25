@@ -47,6 +47,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutFromGoogle
+import com.example.data.AppThemeMode
 import com.example.data.MihrabRepository
 import com.example.data.PrayerLog
 import com.example.data.QazaLedger
@@ -70,7 +71,11 @@ enum class MihrabDestination(
 }
 
 @Composable
-fun MihrabApp(currentUserId: String) {
+fun MihrabApp(
+    currentUserId: String,
+    themeMode: AppThemeMode,
+    onSelectThemeMode: (AppThemeMode) -> Unit
+) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
@@ -217,6 +222,8 @@ fun MihrabApp(currentUserId: String) {
                                 errorMessage = errorMsg,
                                 onSetStatus = viewModel::setPrayerStatus,
                                 onToggleJamaah = viewModel::toggleJamaah,
+                                onSetDayExcused = viewModel::setDayExcused,
+                                onSetPrayerNote = viewModel::setPrayerNote,
                                 onToggleReminder = viewModel::togglePerPrayerReminder,
                                 onOpenSettings = { selectedTab = MihrabDestination.SETTINGS }
                             )
@@ -226,6 +233,10 @@ fun MihrabApp(currentUserId: String) {
                                 logsByDate = logs,
                                 qazaLedger = qazaLedger,
                                 plannerState = plannerState,
+                                onSetStatus = viewModel::setPrayerStatus,
+                                onToggleJamaah = viewModel::toggleJamaah,
+                                onSetDayExcused = viewModel::setDayExcused,
+                                onSetPrayerNote = viewModel::setPrayerNote,
                                 onToggleAutoTrackQaza = viewModel::updateAutoTrackQaza,
                                 onAdjustQaza = viewModel::adjustQaza,
                                 onSetBacklog = viewModel::setQazaBacklog,
@@ -243,6 +254,8 @@ fun MihrabApp(currentUserId: String) {
                             MihrabDestination.SETTINGS -> SettingsScreen(
                                 user = Firebase.auth.currentUser,
                                 prefs = prefs,
+                                themeMode = themeMode,
+                                onSelectThemeMode = onSelectThemeMode,
                                 isFetchingGps = isFetchingGps,
                                 onRefreshGps = viewModel::refreshGpsLocation,
                                 onSelectCity = viewModel::selectManualCity,

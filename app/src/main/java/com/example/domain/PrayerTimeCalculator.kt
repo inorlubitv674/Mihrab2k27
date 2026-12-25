@@ -35,8 +35,6 @@ data class NextPrayerInfo(
 )
 
 object PrayerTimeCalculator {
-    private val TIME_FORMATTER_12H: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
     private const val THIRTY_MINUTES_SECONDS = 30L * 60L
 
     fun resolveZoneId(timezoneId: String?): ZoneId {
@@ -139,8 +137,10 @@ object PrayerTimeCalculator {
         )
     }
 
-    fun formatLocalTime(instant: Instant, zoneId: ZoneId): String =
-        instant.atZone(zoneId).toLocalTime().format(TIME_FORMATTER_12H)
+    fun formatLocalTime(instant: Instant, zoneId: ZoneId): String {
+        val formatter = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
+        return instant.atZone(zoneId).toLocalTime().format(formatter)
+    }
 
     fun formatCountdown(now: Instant, target: Instant): String {
         val totalSeconds = (target.epochSecond - now.epochSecond).coerceAtLeast(0L)

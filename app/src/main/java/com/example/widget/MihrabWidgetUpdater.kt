@@ -5,8 +5,8 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.widget.RemoteViews
+import androidx.core.graphics.toColorInt
 import com.example.MainActivity
 import com.example.R
 import com.example.data.Prayer
@@ -27,9 +27,8 @@ import java.util.Locale
 object MihrabWidgetUpdater {
     const val ACTION_REFRESH = "com.example.ACTION_REFRESH_WIDGETS"
 
-    private val COMPACT_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
-
     fun updateAll(context: Context, now: Instant = Instant.now()) {
+        val compactTimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
         val appContext = context.applicationContext
         val manager = AppWidgetManager.getInstance(appContext) ?: return
 
@@ -95,7 +94,7 @@ object MihrabWidgetUpdater {
 
                     val status = statuses[prayer] ?: PrayerStatus.UNLOGGED
                     val isNextUpcoming = nextPrayer.prayer == prayer && !nextPrayer.isTomorrow
-                    val timeStr = schedule.timeFor(prayer).atZone(zoneId).format(COMPACT_TIME_FORMAT)
+                    val timeStr = schedule.timeFor(prayer).atZone(zoneId).format(compactTimeFormat)
 
                     val bgRes = when {
                         isNextUpcoming -> R.drawable.bg_widget_chip_active
@@ -109,20 +108,20 @@ object MihrabWidgetUpdater {
                         PrayerStatus.UNLOGGED -> if (isNextUpcoming) "●" else "·"
                     }
                     val markColor = when (status) {
-                        PrayerStatus.ON_TIME -> Color.parseColor("#6EC4A7")
-                        PrayerStatus.LATE -> Color.parseColor("#EDB86A")
-                        PrayerStatus.MISSED -> Color.parseColor("#E78D86")
+                        PrayerStatus.ON_TIME -> "#6EC4A7".toColorInt()
+                        PrayerStatus.LATE -> "#EDB86A".toColorInt()
+                        PrayerStatus.MISSED -> "#E78D86".toColorInt()
                         PrayerStatus.UNLOGGED -> if (isNextUpcoming) {
-                            Color.parseColor("#FFD6AE5A")
+                            "#FFD6AE5A".toColorInt()
                         } else {
-                            Color.parseColor("#80FAF6EF")
+                            "#80FAF6EF".toColorInt()
                         }
                     }
 
                     setInt(cellId, "setBackgroundResource", bgRes)
                     setTextColor(
                         labelId,
-                        if (isNextUpcoming) Color.parseColor("#FFD6AE5A") else Color.parseColor("#CCF4EFE6")
+                        if (isNextUpcoming) "#FFD6AE5A".toColorInt() else "#CCF4EFE6".toColorInt()
                     )
                     setTextViewText(timeId, timeStr)
                     setTextViewText(markId, markText)

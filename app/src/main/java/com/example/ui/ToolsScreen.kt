@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,7 +82,6 @@ import com.example.domain.QiblaCalculator
 import com.example.platform.rememberCompassReading
 import com.example.ui.theme.MihrabTheme
 import com.example.ui.theme.TabularNumeralStyle
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -183,6 +183,7 @@ fun ToolsScreen(
 
 @Composable
 private fun QiblaCompassPanel(prefs: UserPreferences) {
+    val locale = LocalLocale.current.platformLocale
     val compass by rememberCompassReading(prefs.latitude, prefs.longitude)
     val qiblaBearing = remember(prefs.latitude, prefs.longitude) {
         QiblaCalculator.calculateBearing(prefs.latitude, prefs.longitude)
@@ -428,10 +429,10 @@ private fun QiblaCompassPanel(prefs: UserPreferences) {
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 CompassStat("Qibla", "${qiblaBearing.roundToInt()}°")
-                CompassStat("Distance", String.format(Locale.getDefault(), "%,.0f km", distanceKm))
+                CompassStat("Distance", String.format(locale, "%,.0f km", distanceKm))
                 CompassStat(
                     "Declination",
-                    String.format(Locale.getDefault(), "%+.1f°", compass.declinationDeg)
+                    String.format(locale, "%+.1f°", compass.declinationDeg)
                 )
             }
         }
@@ -466,6 +467,7 @@ private fun DigitalTasbihPanel(
     onReset: () -> Unit,
     onAddCustomPreset: (label: String, arabic: String, target: Int) -> Unit
 ) {
+    val locale = LocalLocale.current.platformLocale
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -621,7 +623,7 @@ private fun DigitalTasbihPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CompassStat("Rounds", tasbihState.roundsCompleted.toString())
-                CompassStat("Lifetime", String.format(Locale.getDefault(), "%,d", tasbihState.lifetimeTotal))
+                CompassStat("Lifetime", String.format(locale, "%,d", tasbihState.lifetimeTotal))
                 OutlinedButton(
                     onClick = { showResetConfirm = true },
                     shape = RoundedCornerShape(12.dp),

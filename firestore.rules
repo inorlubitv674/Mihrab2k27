@@ -61,6 +61,19 @@ service cloud.firestore {
              m.isha is bool;
     }
 
+    function isValidNote(s) {
+      return s is string && s.size() <= 240;
+    }
+
+    function isValidPrayerNotes(m) {
+      return hasAllPrayerKeys(m) &&
+             isValidNote(m.fajr) &&
+             isValidNote(m.dhuhr) &&
+             isValidNote(m.asr) &&
+             isValidNote(m.maghrib) &&
+             isValidNote(m.isha);
+    }
+
     function isValidAdjustment(n) {
       return n is int && n >= -30 && n <= 30;
     }
@@ -116,6 +129,8 @@ service cloud.firestore {
              isValidPrayerStatuses(data.statuses) &&
              isValidPrayerBools(data.jamaahFlags) &&
              data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 5 &&
+             (!('excused' in data) || data.excused is bool) &&
+             (!('notes' in data) || isValidPrayerNotes(data.notes)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -186,7 +201,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'dateKey', 'statuses', 'jamaahFlags',
-                         'completedCount', 'createdAt', 'updatedAt'
+                         'completedCount', 'excused', 'notes', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidPrayerLog(incoming(), userId, dateKey);
       allow update: if isOwner(userId) &&
@@ -196,7 +211,7 @@ service cloud.firestore {
                        incoming().dateKey == existing().dateKey &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'statuses', 'jamaahFlags', 'completedCount', 'updatedAt'
+                         'statuses', 'jamaahFlags', 'completedCount', 'excused', 'notes', 'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidDateKey(dateKey);
     }

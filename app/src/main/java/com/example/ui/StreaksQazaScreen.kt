@@ -63,11 +63,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.PlannerUiState
 import com.example.data.Prayer
 import com.example.data.PrayerLog
+import com.example.data.PrayerStatus
 import com.example.data.QazaLedger
 import com.example.data.UserPreferences
-import com.example.domain.HeatmapDay
 import com.example.domain.PrayerTimeCalculator
-import com.example.domain.StreakCalculator
 import com.example.domain.StreakMetrics
 import com.example.ui.theme.MihrabTheme
 import com.example.ui.theme.TabularNumeralStyle
@@ -81,12 +80,18 @@ fun StreaksQazaScreen(
     logsByDate: Map<String, PrayerLog>,
     qazaLedger: QazaLedger,
     plannerState: PlannerUiState,
+    onSetStatus: (dateKey: String, prayer: Prayer, status: PrayerStatus) -> Unit,
+    onToggleJamaah: (dateKey: String, prayer: Prayer, isJamaah: Boolean) -> Unit,
+    onSetDayExcused: (dateKey: String, excused: Boolean) -> Unit,
+    onSetPrayerNote: (dateKey: String, prayer: Prayer, note: String) -> Unit,
     onToggleAutoTrackQaza: (Boolean) -> Unit,
     onAdjustQaza: (Prayer, delta: Int, countAsMadeUp: Boolean) -> Unit,
     onSetBacklog: (Map<Prayer, Int>) -> Unit,
     onGeneratePlan: (dailyMinutes: Int) -> Unit,
     onClearPlanner: () -> Unit
 ) {
+    val zoneId = remember(prefs.timezoneId) { PrayerTimeCalculator.resolveZoneId(prefs.timezoneId) }
+    val today = remember(zoneId) { LocalDate.now(zoneId) }
 
     var showEstimatorDialog by remember { mutableStateOf(false) }
     var showPlannerSheet by remember { mutableStateOf(false) }
@@ -138,98 +143,29 @@ fun StreaksQazaScreen(
                     MetricCard(
                         title = "30 Days",
                         value = "${(metrics.completionRate30Days * 100).toInt()}%",
-                        subtitle = "${metrics.completedLast30Days}/150",
+                        subtitle = "${metrics.completedLast30Days}/${metrics.possiblePrayersLast30Days}",
                         highlight = false,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            // 28-Day Emerald Heatmap
-            item(key = "heatmap", contentType = "heatmap") {
-                val heatmapRows = remember(metrics.heatmapDays) { metrics.heatmapDays.chunked(7) }
-                val primaryColor = MaterialTheme.colorScheme.primary
-                val emptyCellColor = MaterialTheme.colorScheme.surfaceVariant
-                val heatmapPalette = remember(primaryColor, emptyCellColor) {
-                    listOf(
-                        emptyCellColor,
-                        primaryColor.copy(alpha = 0.16f),
-                        primaryColor.copy(alpha = 0.30f),
-                        primaryColor.copy(alpha = 0.50f),
-                        primaryColor.copy(alpha = 0.75f),
-                        primaryColor
-                    )
-                }
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MihrabTheme.colors.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Last 4 Weeks",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "0–5 prayers/day",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            heatmapRows.forEach { week ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    week.forEach { day ->
-                                        HeatmapCell(
-                                            day = day,
-                                            cellColor = heatmapPalette[day.completedCount.coerceIn(0, 5)],
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Less",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            listOf(0, 2, 4, 5).forEach { level ->
-                                Box(
-                                    modifier = Modifier
-                                        .padding(horizontal = 2.dp)
-                                        .size(12.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(heatmapColor(level))
-                                )
-                            }
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = "5/5",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+            // Deeper 30-Day Breakdown Card
+            item(key = "stats_breakdown", contentType = "stats_breakdown") {
+                StatsBreakdownCard(metrics = metrics)
+            }
+
+            // Full Interactive Monthly Calendar (tap any day to edit)
+            item(key = "monthly_calendar", contentType = "monthly_calendar") {
+                MonthlyCalendarCard(
+                    today = today,
+                    logsByDate = logsByDate,
+                    userId = prefs.userId,
+                    onSetStatus = onSetStatus,
+                    onToggleJamaah = onToggleJamaah,
+                    onSetDayExcused = onSetDayExcused,
+                    onSetPrayerNote = onSetPrayerNote
+                )
             }
 
             // Qaza Ledger Header Card
@@ -462,41 +398,121 @@ private fun MetricCard(
 }
 
 @Composable
-private fun HeatmapCell(
-    day: HeatmapDay,
-    cellColor: androidx.compose.ui.graphics.Color,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(8.dp))
-            .background(cellColor)
+private fun StatsBreakdownCard(metrics: StreakMetrics) {
+    val totalLogged = (metrics.onTimeLast30Days + metrics.lateLast30Days + metrics.missedLast30Days).coerceAtLeast(1)
+    val onTimeWeight = metrics.onTimeLast30Days.toFloat() / totalLogged
+    val lateWeight = metrics.lateLast30Days.toFloat() / totalLogged
+    val missedWeight = metrics.missedLast30Days.toFloat() / totalLogged
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MihrabTheme.colors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Text(
-            text = day.date.dayOfMonth.toString(),
-            style = TabularNumeralStyle.copy(
-                fontSize = MaterialTheme.typography.labelSmall.fontSize,
-                fontWeight = if (day.isToday) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = if (day.completedCount >= 4) {
-                MihrabTheme.colors.heroOnText
-            } else {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "30-Day Breakdown",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (metrics.excusedDaysLast30Days > 0) {
+                    Text(
+                        text = "${metrics.excusedDaysLast30Days} excused",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MihrabTheme.colors.goldText
+                    )
+                }
             }
-        )
+
+            // Segmented proportion bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                if (onTimeWeight > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(onTimeWeight)
+                            .height(10.dp)
+                            .background(MihrabTheme.colors.onTime)
+                    )
+                }
+                if (lateWeight > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(lateWeight)
+                            .height(10.dp)
+                            .background(MihrabTheme.colors.late)
+                    )
+                }
+                if (missedWeight > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(missedWeight)
+                            .height(10.dp)
+                            .background(MihrabTheme.colors.missed)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                BreakdownStat("On Time", "${(metrics.onTimeRate30Days * 100).toInt()}%", MihrabTheme.colors.onTime)
+                BreakdownStat("Jama'ah", "${(metrics.jamaahRate30Days * 100).toInt()}%", MaterialTheme.colorScheme.primary)
+                BreakdownStat("Late", "${metrics.lateLast30Days}", MihrabTheme.colors.late)
+                BreakdownStat("Missed", "${metrics.missedLast30Days}", MihrabTheme.colors.missed)
+            }
+        }
     }
 }
 
 @Composable
-private fun heatmapColor(completedCount: Int) = when (completedCount) {
-    5 -> MaterialTheme.colorScheme.primary
-    4 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-    3 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
-    2 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
-    1 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-    else -> MaterialTheme.colorScheme.surfaceVariant
+private fun BreakdownStat(
+    label: String,
+    value: String,
+    dotColor: androidx.compose.ui.graphics.Color
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(dotColor)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Text(
+            text = value,
+            style = TabularNumeralStyle.copy(
+                fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                fontWeight = FontWeight.Bold
+            ),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
 }
 
 @Composable

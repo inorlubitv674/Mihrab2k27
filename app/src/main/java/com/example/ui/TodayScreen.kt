@@ -24,10 +24,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -59,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -80,7 +83,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
-import java.util.Locale
 
 @Composable
 fun TodayScreen(
@@ -91,6 +93,8 @@ fun TodayScreen(
     errorMessage: String?,
     onSetStatus: (dateKey: String, prayer: Prayer, status: PrayerStatus) -> Unit,
     onToggleJamaah: (dateKey: String, prayer: Prayer, isJamaah: Boolean) -> Unit,
+    onSetDayExcused: (dateKey: String, excused: Boolean) -> Unit,
+    onSetPrayerNote: (dateKey: String, prayer: Prayer, note: String) -> Unit,
     onToggleReminder: (prayer: Prayer, enabled: Boolean) -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -139,8 +143,10 @@ fun TodayScreen(
     val completedCount = remember(activeLog.statuses) {
         PrayerLog.computeCompletedCount(activeLog.statuses)
     }
+    var notePrayer by remember { mutableStateOf<Prayer?>(null) }
 
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault()) }
+    val locale = LocalLocale.current.platformLocale
+    val dateFormatter = remember(locale) { DateTimeFormatter.ofPattern("EEEE, d MMMM", locale) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -243,14 +249,69 @@ fun TodayScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     weekDates.forEach { day ->
+                        val dayKey = StreakCalculator.formatDateKey(day)
+                        val dayExcused = logsByDate[dayKey]?.excused == true
                         DayChip(
                             date = day,
                             completedCount = weekDayCounts[day] ?: 0,
+                            isExcused = dayExcused,
                             isSelected = day == selectedDate,
                             isToday = day == today,
                             isFuture = day.isAfter(today),
                             onClick = { selectedDate = day },
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Excused / Travel Streak Protection Toggle
+            item(key = "excused_toggle", contentType = "excused_toggle") {
+                Surface(
+                    onClick = { onSetDayExcused(selectedDateKey, !activeLog.excused) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (activeLog.excused) MihrabTheme.colors.goldBg else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeLog.excused) MihrabTheme.colors.goldDecorative else MihrabTheme.colors.cardBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("excused_day_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = null,
+                                tint = if (activeLog.excused) MihrabTheme.colors.goldText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (activeLog.excused) {
+                                    "Excused day · Streak protected"
+                                } else {
+                                    "Mark day as excused / travel"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (activeLog.excused) MihrabTheme.colors.goldText else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = if (activeLog.excused) "On" else "Off",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (activeLog.excused) MihrabTheme.colors.goldText else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -275,12 +336,12 @@ fun TodayScreen(
                         )
                     } else {
                         Text(
-                            text = "$completedCount / 5 complete",
+                            text = if (activeLog.excused) "Excused" else "$completedCount / 5 complete",
                             style = TabularNumeralStyle.copy(
                                 fontSize = MaterialTheme.typography.labelMedium.fontSize,
                                 fontWeight = FontWeight.Medium
                             ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (activeLog.excused) MihrabTheme.colors.goldText else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -290,6 +351,7 @@ fun TodayScreen(
             items(Prayer.entries, key = { it.key }, contentType = { "prayer_card" }) { prayer ->
                 val status = activeLog.statusOf(prayer)
                 val isJamaah = activeLog.isJamaah(prayer)
+                val note = activeLog.noteFor(prayer)
                 val isNext = selectedDate == today && nextPrayer.prayer == prayer && !nextPrayer.isTomorrow
                 val timeLabel = formattedTimes[prayer].orEmpty()
                 PrayerLogCard(
@@ -297,6 +359,7 @@ fun TodayScreen(
                     timeLabel = timeLabel,
                     status = status,
                     isJamaah = isJamaah,
+                    note = note,
                     isNextUpcoming = isNext,
                     reminderOn = prefs.remindersEnabled && prefs.isReminderOn(prayer),
                     onSelectStatus = { chosen ->
@@ -304,12 +367,27 @@ fun TodayScreen(
                         onSetStatus(selectedDateKey, prayer, target)
                     },
                     onToggleJamaah = { onToggleJamaah(selectedDateKey, prayer, !isJamaah) },
+                    onEditNote = { notePrayer = prayer },
                     onToggleReminder = { onToggleReminder(prayer, !prefs.isReminderOn(prayer)) }
                 )
             }
 
             item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+
+    val activeNotePrayer = notePrayer
+    if (activeNotePrayer != null) {
+        PrayerNoteDialog(
+            prayer = activeNotePrayer,
+            dateLabel = selectedDate.format(dateFormatter),
+            initialNote = activeLog.noteFor(activeNotePrayer),
+            onDismiss = { notePrayer = null },
+            onSave = { updated ->
+                onSetPrayerNote(selectedDateKey, activeNotePrayer, updated)
+                notePrayer = null
+            }
+        )
     }
 }
 
@@ -515,24 +593,29 @@ private fun PrayerCountdownText(
 private fun DayChip(
     date: LocalDate,
     completedCount: Int,
+    isExcused: Boolean,
     isSelected: Boolean,
     isToday: Boolean,
     isFuture: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val locale = LocalLocale.current.platformLocale
     val bgColor = when {
         isSelected -> MaterialTheme.colorScheme.primary
+        isExcused -> MihrabTheme.colors.goldBg
         isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.surface
     }
     val contentColor = when {
         isSelected -> MaterialTheme.colorScheme.onPrimary
+        isExcused -> MihrabTheme.colors.goldText
         isToday -> MaterialTheme.colorScheme.onPrimaryContainer
         isFuture -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
         else -> MaterialTheme.colorScheme.onSurface
     }
     val dotColor = when {
+        isExcused -> MihrabTheme.colors.goldDecorative
         completedCount == 5 -> if (isSelected) MihrabTheme.colors.goldDecorative else MihrabTheme.colors.onTime
         completedCount > 0 -> if (isSelected) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
         isToday && !isSelected -> MaterialTheme.colorScheme.primary
@@ -593,7 +676,7 @@ private fun DayChip(
             .semantics {
                 contentDescription = buildString {
                     if (isToday) append("Today, ")
-                    append(date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()))
+                    append(date.dayOfWeek.getDisplayName(TextStyle.FULL, locale))
                     append(" ")
                     append(date.dayOfMonth)
                     append(", ")
@@ -611,7 +694,7 @@ private fun DayChip(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
-                text = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(3),
+                text = date.dayOfWeek.getDisplayName(TextStyle.SHORT, locale).take(3),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal,
                 color = contentColor.copy(alpha = if (isSelected || isToday) 0.95f else 0.72f),
@@ -642,10 +725,12 @@ private fun PrayerLogCard(
     timeLabel: String,
     status: PrayerStatus,
     isJamaah: Boolean,
+    note: String,
     isNextUpcoming: Boolean,
     reminderOn: Boolean,
     onSelectStatus: (PrayerStatus) -> Unit,
     onToggleJamaah: () -> Unit,
+    onEditNote: () -> Unit,
     onToggleReminder: () -> Unit
 ) {
     val borderColor = when {
@@ -735,8 +820,19 @@ private fun PrayerLogCard(
                     }
                 }
 
-                // Jama'ah & Reminder Controls (minimum 48dp touch targets)
+                // Note, Jama'ah & Reminder Controls (minimum 48dp touch targets)
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onEditNote,
+                        modifier = Modifier.testTag("note_toggle_${prayer.key}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.EditNote,
+                            contentDescription = if (note.isNotBlank()) "Edit ${prayer.displayName} reflection note" else "Add ${prayer.displayName} reflection note",
+                            tint = if (note.isNotBlank()) MihrabTheme.colors.goldText else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     IconButton(
                         onClick = onToggleJamaah,
                         modifier = Modifier.testTag("jamaah_toggle_${prayer.key}")
@@ -759,6 +855,24 @@ private fun PrayerLogCard(
                             modifier = Modifier.size(20.dp)
                         )
                     }
+                }
+            }
+
+            if (note.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    color = MihrabTheme.colors.goldBg.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = onEditNote,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
             }
 

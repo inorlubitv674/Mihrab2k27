@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget_emerald"
-    android:orientation="vertical"
     android:paddingLeft="16dp"
     android:paddingTop="12dp"
     android:paddingRight="16dp"
@@ -12,8 +11,10 @@
 
     <!-- Top Row: City / Hijri on left, progress pill + refresh on right -->
     <LinearLayout
+        android:id="@+id/widget_top_row"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_alignParentTop="true"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -24,7 +25,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Makkah · Hijri"
+            android:text="@string/widget_subtitle_default"
             android:textColor="#CCFAF6EF"
             android:textSize="11sp" />
 
@@ -38,7 +39,7 @@
             android:paddingTop="2dp"
             android:paddingRight="8dp"
             android:paddingBottom="2dp"
-            android:text="0/5"
+            android:text="@string/widget_progress_default"
             android:textColor="#FFF4EFE6"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -55,11 +56,25 @@
             android:src="@drawable/ic_widget_refresh" />
     </LinearLayout>
 
+    <!-- Bottom Progress Bar -->
+    <ProgressBar
+        android:id="@+id/widget_progress_bar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="5dp"
+        android:layout_alignParentBottom="true"
+        android:layout_marginTop="6dp"
+        android:max="5"
+        android:progress="0"
+        android:progressDrawable="@drawable/bg_widget_progress" />
+
     <!-- Middle Row: Next Prayer Name + Arabic on left, Time + Countdown on right -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:layout_above="@id/widget_progress_bar"
+        android:layout_below="@id/widget_top_row"
+        android:baselineAligned="false"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -73,9 +88,9 @@
                 android:id="@+id/widget_next_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="NEXT PRAYER"
+                android:text="@string/widget_next_label_default"
                 android:textColor="#D6AE5A"
-                android:textSize="9sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -88,7 +103,7 @@
                     android:id="@+id/widget_prayer_name"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Fajr"
+                    android:text="@string/widget_prayer_fajr"
                     android:textColor="#FFFAF6EF"
                     android:textSize="22sp"
                     android:textStyle="bold" />
@@ -98,7 +113,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
-                    android:text="الفجر"
+                    android:text="@string/widget_prayer_fajr_arabic"
                     android:textColor="#FFD6AE5A"
                     android:textSize="14sp" />
             </LinearLayout>
@@ -114,7 +129,7 @@
                 android:id="@+id/widget_prayer_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="05:12 AM"
+                android:text="@string/widget_time_fajr_12h"
                 android:textColor="#FFFAF6EF"
                 android:textSize="18sp"
                 android:textStyle="bold" />
@@ -123,21 +138,10 @@
                 android:id="@+id/widget_countdown"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="in 2h 14m"
+                android:text="@string/widget_countdown_default"
                 android:textColor="#CCF4EFE6"
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Bottom Progress Bar -->
-    <ProgressBar
-        android:id="@+id/widget_progress_bar"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="5dp"
-        android:layout_marginTop="6dp"
-        android:max="5"
-        android:progress="0"
-        android:progressDrawable="@drawable/bg_widget_progress" />
-
-</LinearLayout>
+</RelativeLayout>

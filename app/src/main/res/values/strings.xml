@@ -1,19 +1,26 @@
 <resources>
     <string name="app_name">Mihrab</string>
-    <string name="tagline">A calm space for your five daily prayers</string>
-    <string name="nav_today">Today</string>
-    <string name="nav_streaks">Streaks</string>
-    <string name="nav_tools">Tools</string>
-    <string name="nav_settings">Settings</string>
-    <string name="action_sign_in_google">Sign in with Google</string>
-    <string name="action_sign_out">Sign Out</string>
-    <string name="cd_hero_pattern">Geometric emerald Islamic tile pattern</string>
-    <string name="cd_auth_arch">Illuminated emerald and ivory mihrab arch</string>
-    <string name="cd_qibla_dial">Qibla compass dial pointing toward Makkah</string>
-    <string name="cd_tasbih_button">Tap to increment Tasbih counter</string>
     <string name="widget_next_prayer_label">Mihrab Next Prayer</string>
     <string name="widget_next_prayer_desc">Shows the next daily prayer, countdown, Hijri date, and completion progress.</string>
     <string name="widget_schedule_label">Mihrab Daily Times</string>
     <string name="widget_schedule_desc">Displays all five daily prayer times with next-prayer highlight and logged status.</string>
     <string name="widget_refresh_cd">Refresh prayer times</string>
+    <string name="widget_subtitle_default">Makkah · Hijri</string>
+    <string name="widget_sched_title_default">Mihrab · Daily Prayers</string>
+    <string name="widget_progress_default">0/5</string>
+    <string name="widget_next_label_default">NEXT PRAYER</string>
+    <string name="widget_prayer_fajr">Fajr</string>
+    <string name="widget_prayer_dhuhr">Dhuhr</string>
+    <string name="widget_prayer_asr">Asr</string>
+    <string name="widget_prayer_maghrib">Maghrib</string>
+    <string name="widget_prayer_isha">Isha</string>
+    <string name="widget_prayer_fajr_arabic">الفجر</string>
+    <string name="widget_time_fajr_12h">05:12 AM</string>
+    <string name="widget_countdown_default">in 2h 14m</string>
+    <string name="widget_time_fajr_24h">05:12</string>
+    <string name="widget_time_dhuhr_24h">12:30</string>
+    <string name="widget_time_asr_24h">15:45</string>
+    <string name="widget_time_maghrib_24h">18:15</string>
+    <string name="widget_time_isha_24h">19:45</string>
+    <string name="widget_mark_default">·</string>
 </resources>

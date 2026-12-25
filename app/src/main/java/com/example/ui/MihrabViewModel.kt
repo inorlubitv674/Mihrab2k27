@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.Locale
 
 sealed interface FeedbackEvent {
     data class Message(val text: String) : FeedbackEvent
@@ -218,7 +219,8 @@ class MihrabViewModel(
 
     private fun reminderSignature(p: UserPreferences): String = buildString {
         append(p.timezoneId).append('|')
-        append("%.4f".format(p.latitude)).append('|').append("%.4f".format(p.longitude)).append('|')
+        append(String.format(Locale.US, "%.4f", p.latitude)).append('|')
+            .append(String.format(Locale.US, "%.4f", p.longitude)).append('|')
         append(p.calculationMethod.name).append('|').append(p.madhab.name).append('|')
         append(p.highLatitudeRule.name).append('|')
         append(p.remindersEnabled).append('|')
@@ -240,7 +242,9 @@ class MihrabViewModel(
             if (server != null &&
                 server.statuses == optimistic.statuses &&
                 server.jamaahFlags == optimistic.jamaahFlags &&
-                server.completedCount == optimistic.completedCount
+                server.completedCount == optimistic.completedCount &&
+                server.excused == optimistic.excused &&
+                server.notes == optimistic.notes
             ) {
                 continue
             }
@@ -363,6 +367,49 @@ class MihrabViewModel(
             }.onFailure { err ->
                 rollbackOptimistic(dateKey, seq)
                 _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not update Jama'ah status."))
+            }
+        }
+    }
+
+    fun setDayExcused(dateKey: String, excused: Boolean) {
+        val baseLog = optimisticBaseLog(dateKey)
+        val seq = optimisticUpdate(dateKey) { copy(excused = excused) }
+
+        viewModelScope.launch {
+            repository.setDayExcused(
+                dateKey = dateKey,
+                excused = excused,
+                displayedLog = baseLog
+            ).onSuccess {
+                rollbackOptimistic(dateKey, seq)
+                if (excused) {
+                    _feedback.emit(FeedbackEvent.Message("Day marked excused — streak protected."))
+                }
+            }.onFailure { err ->
+                rollbackOptimistic(dateKey, seq)
+                _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not update excused day."))
+            }
+        }
+    }
+
+    fun setPrayerNote(dateKey: String, prayer: Prayer, note: String) {
+        val baseLog = optimisticBaseLog(dateKey)
+        val cleanNote = note.trim().take(PrayerLog.MAX_NOTE_LENGTH)
+        val seq = optimisticUpdate(dateKey) {
+            copy(notes = notes.toMutableMap().apply { put(prayer, cleanNote) })
+        }
+
+        viewModelScope.launch {
+            repository.setPrayerNote(
+                dateKey = dateKey,
+                prayer = prayer,
+                note = cleanNote,
+                displayedLog = baseLog
+            ).onSuccess {
+                rollbackOptimistic(dateKey, seq)
+            }.onFailure { err ->
+                rollbackOptimistic(dateKey, seq)
+                _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not save reflection note."))
             }
         }
     }

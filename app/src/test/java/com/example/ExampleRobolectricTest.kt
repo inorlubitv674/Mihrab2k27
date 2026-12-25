@@ -124,4 +124,86 @@ class ExampleRobolectricTest {
         com.example.reminders.LocalPreferencesCache.setTourCompleted(context, true)
         assertTrue(com.example.reminders.LocalPreferencesCache.hasCompletedTour(context))
     }
+
+    @Test
+    fun `theme mode defaults to system and persists light and dark choices`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals(
+            com.example.data.AppThemeMode.SYSTEM,
+            com.example.reminders.LocalPreferencesCache.loadThemeMode(context)
+        )
+        com.example.reminders.LocalPreferencesCache.saveThemeMode(context, com.example.data.AppThemeMode.DARK)
+        assertEquals(
+            com.example.data.AppThemeMode.DARK,
+            com.example.reminders.LocalPreferencesCache.loadThemeMode(context)
+        )
+        com.example.reminders.LocalPreferencesCache.saveThemeMode(context, com.example.data.AppThemeMode.LIGHT)
+        assertEquals(
+            com.example.data.AppThemeMode.LIGHT,
+            com.example.reminders.LocalPreferencesCache.loadThemeMode(context)
+        )
+    }
+
+    @Test
+    fun `excused day bridges streak and adjusts 30 day breakdown stats`() {
+        val today = LocalDate.of(2026, 12, 25)
+        val allOnTime = Prayer.entries.associateWith { com.example.data.PrayerStatus.ON_TIME }
+        val allJamaah = Prayer.entries.associateWith { it == Prayer.FAJR || it == Prayer.MAGHRIB }
+        val logs = mapOf(
+            "2026-12-25" to com.example.data.PrayerLog(
+                dateKey = "2026-12-25",
+                statuses = allOnTime,
+                jamaahFlags = allJamaah
+            ),
+            "2026-12-24" to com.example.data.PrayerLog(
+                dateKey = "2026-12-24",
+                excused = true
+            ),
+            "2026-12-23" to com.example.data.PrayerLog(
+                dateKey = "2026-12-23",
+                statuses = Prayer.entries.associateWith {
+                    if (it == Prayer.ISHA) com.example.data.PrayerStatus.LATE
+                    else com.example.data.PrayerStatus.ON_TIME
+                }
+            )
+        )
+
+        val metrics = com.example.domain.StreakCalculator.calculate(logs, today)
+        assertEquals(2, metrics.currentStreak)
+        assertEquals(2, metrics.bestStreak)
+        assertEquals(1, metrics.excusedDaysLast30Days)
+        assertEquals(145, metrics.possiblePrayersLast30Days)
+        assertEquals(10, metrics.completedLast30Days)
+        assertEquals(9, metrics.onTimeLast30Days)
+        assertEquals(1, metrics.lateLast30Days)
+        assertEquals(2, metrics.jamaahLast30Days)
+        assertEquals(0, metrics.missedLast30Days)
+    }
+
+    @Test
+    fun `snooze schedules independent alarm and quick action updates widget cache`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val alarmManager = context.getSystemService(AlarmManager::class.java)
+        val before = Shadows.shadowOf(alarmManager).scheduledAlarms.size
+
+        PrayerReminderScheduler.scheduleSnooze(
+            context = context,
+            prayer = Prayer.FAJR,
+            formattedTime = "05:30 AM",
+            dateKey = "2026-12-25",
+            minutes = 15
+        )
+        val after = Shadows.shadowOf(alarmManager).scheduledAlarms.size
+        assertEquals(before + 1, after)
+
+        com.example.reminders.LocalPreferencesCache.updateTodayPrayerStatus(
+            context = context,
+            dateKey = "2026-12-25",
+            prayer = Prayer.FAJR,
+            status = com.example.data.PrayerStatus.LATE
+        )
+        val statuses = com.example.reminders.LocalPreferencesCache.loadTodayStatuses(context, "2026-12-25")
+        assertEquals(com.example.data.PrayerStatus.LATE, statuses[Prayer.FAJR])
+    }
 }
+

@@ -258,7 +258,7 @@ fun TodayScreen(
                             isSelected = day == selectedDate,
                             isToday = day == today,
                             isFuture = day.isAfter(today),
-                            onClick = { selectedDate = day },
+                            onClick = { if (!day.isAfter(today)) selectedDate = day },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -657,6 +657,7 @@ private fun DayChip(
 
     Surface(
         onClick = onClick,
+        enabled = !isFuture,
         shape = RoundedCornerShape(16.dp),
         color = bgColor,
         border = BorderStroke(

@@ -100,6 +100,37 @@ service cloud.firestore {
              isValidQazaCount(m.isha);
     }
 
+    function isValidCustomPreset(p) {
+      return p is map &&
+             p.keys().hasAll(['id', 'label', 'arabic', 'target']) &&
+             p.keys().hasOnly(['id', 'label', 'arabic', 'target']) &&
+             p.id is string && p.id.size() >= 1 && p.id.size() <= 64 &&
+             p.label is string && p.label.size() >= 1 && p.label.size() <= 40 &&
+             p.arabic is string && p.arabic.size() <= 60 &&
+             p.target is int && p.target >= 1 && p.target <= 10000;
+    }
+
+    // Rules have no list filtering operator, so validate each possible slot.
+    // The size guards short-circuit before an out-of-bounds index is read.
+    function isValidCustomPresets(m) {
+      return m is list && m.size() <= 15 &&
+             (m.size() == 0 || isValidCustomPreset(m[0])) &&
+             (m.size() <= 1 || isValidCustomPreset(m[1])) &&
+             (m.size() <= 2 || isValidCustomPreset(m[2])) &&
+             (m.size() <= 3 || isValidCustomPreset(m[3])) &&
+             (m.size() <= 4 || isValidCustomPreset(m[4])) &&
+             (m.size() <= 5 || isValidCustomPreset(m[5])) &&
+             (m.size() <= 6 || isValidCustomPreset(m[6])) &&
+             (m.size() <= 7 || isValidCustomPreset(m[7])) &&
+             (m.size() <= 8 || isValidCustomPreset(m[8])) &&
+             (m.size() <= 9 || isValidCustomPreset(m[9])) &&
+             (m.size() <= 10 || isValidCustomPreset(m[10])) &&
+             (m.size() <= 11 || isValidCustomPreset(m[11])) &&
+             (m.size() <= 12 || isValidCustomPreset(m[12])) &&
+             (m.size() <= 13 || isValidCustomPreset(m[13])) &&
+             (m.size() <= 14 || isValidCustomPreset(m[14]));
+    }
+
     // Entity validators
     function isValidUserPreferences(data, userId) {
       return data.userId == userId &&
@@ -150,8 +181,7 @@ service cloud.firestore {
              data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 10000 &&
              data.roundsCompleted is int && data.roundsCompleted >= 0 && data.roundsCompleted <= 1000000 &&
              data.lifetimeTotal is int && data.lifetimeTotal >= 0 && data.lifetimeTotal <= 10000000 &&
-             data.customPresets is list && data.customPresets.size() <= 15 &&
-             (data.customPresets.size() == 0 || data.customPresets[0] is map) &&
+             isValidCustomPresets(data.customPresets) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }

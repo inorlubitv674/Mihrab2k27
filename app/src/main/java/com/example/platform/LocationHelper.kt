@@ -8,6 +8,7 @@ import android.os.Build
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
@@ -36,6 +37,8 @@ object LocationHelper {
         val cts = CancellationTokenSource()
         val location: Location? = try {
             client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token).await()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         } ?: client.lastLocation.await()
@@ -55,6 +58,8 @@ object LocationHelper {
                 )
             )
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         Result.failure(e)
     }
@@ -86,6 +91,8 @@ object LocationHelper {
             } else {
                 fallbackLabel to ""
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             fallbackLabel to ""
         }

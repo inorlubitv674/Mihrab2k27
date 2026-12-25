@@ -11,6 +11,7 @@ import com.example.domain.PrayerTimeCalculator
 import com.example.reminders.PrayerReminderScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,6 +24,13 @@ import java.time.ZoneId
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+    @Before
+    fun clearReminderCache() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("mihrab_reminder_cache", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+    }
 
     @Test
     fun `app name matches Mihrab`() {
@@ -181,6 +189,45 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `stale notification cannot overwrite newer widget date`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val newerLog = com.example.data.PrayerLog(
+            dateKey = "2026-12-26",
+            statuses = Prayer.entries.associateWith {
+                if (it == Prayer.DHUHR) com.example.data.PrayerStatus.ON_TIME
+                else com.example.data.PrayerStatus.UNLOGGED
+            }
+        )
+        com.example.reminders.LocalPreferencesCache.saveTodayLog(context, "2026-12-26", newerLog)
+
+        com.example.reminders.LocalPreferencesCache.updateTodayPrayerStatus(
+            context = context,
+            dateKey = "2026-12-25",
+            prayer = Prayer.FAJR,
+            status = com.example.data.PrayerStatus.LATE,
+            todayDateKey = "2026-12-26"
+        )
+        // Both the legacy call and an explicitly stale today key are protected.
+        com.example.reminders.LocalPreferencesCache.updateTodayPrayerStatus(
+            context = context,
+            dateKey = "2026-12-25",
+            prayer = Prayer.FAJR,
+            status = com.example.data.PrayerStatus.LATE
+        )
+        com.example.reminders.LocalPreferencesCache.updateTodayPrayerStatus(
+            context = context,
+            dateKey = "2026-12-25",
+            prayer = Prayer.FAJR,
+            status = com.example.data.PrayerStatus.LATE,
+            todayDateKey = "2026-12-25"
+        )
+
+        val statuses = com.example.reminders.LocalPreferencesCache.loadTodayStatuses(context, "2026-12-26")
+        assertEquals(com.example.data.PrayerStatus.ON_TIME, statuses[Prayer.DHUHR])
+        assertEquals(com.example.data.PrayerStatus.UNLOGGED, statuses[Prayer.FAJR])
+    }
+
+    @Test
     fun `snooze schedules independent alarm and quick action updates widget cache`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val alarmManager = context.getSystemService(AlarmManager::class.java)
@@ -200,7 +247,8 @@ class ExampleRobolectricTest {
             context = context,
             dateKey = "2026-12-25",
             prayer = Prayer.FAJR,
-            status = com.example.data.PrayerStatus.LATE
+            status = com.example.data.PrayerStatus.LATE,
+            todayDateKey = "2026-12-25"
         )
         val statuses = com.example.reminders.LocalPreferencesCache.loadTodayStatuses(context, "2026-12-25")
         assertEquals(com.example.data.PrayerStatus.LATE, statuses[Prayer.FAJR])

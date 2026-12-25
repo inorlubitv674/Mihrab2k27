@@ -298,7 +298,9 @@ class MihrabRepository(private val db: FirebaseFirestore) {
         autoTrackQaza: Boolean,
         previousStatus: PrayerStatus,
         displayedLog: PrayerLog = PrayerLog.emptyFor("", dateKey),
-        displayedLedger: QazaLedger = QazaLedger()
+        displayedLedger: QazaLedger = QazaLedger(),
+        /** Optional Jama'ah flag update used by toggleJamaah. */
+        jamaahOverride: Boolean? = null
     ): Result<Int> {
         var path = "users/unauthenticated/prayerLogs/$dateKey"
         var markedLogCreated = false
@@ -319,7 +321,9 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                 else -> 0
             }
             val currentQazaCount = displayedLedger.countFor(prayer)
-            val targetQazaCount = (currentQazaCount + rawQazaDelta).coerceIn(0, MAX_QAZA_PER_PRAYER)
+            val targetQazaCount = (currentQazaCount.toLong() + rawQazaDelta)
+                .coerceIn(0L, MAX_QAZA_PER_PRAYER.toLong())
+                .toInt()
             val qazaDelta = targetQazaCount - currentQazaCount
 
             val logExists = ensureLogExists(logRef, dateKey)
@@ -338,14 +342,21 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                 if (p == prayer) newStatus else displayedLog.statusOf(p)
             }
             val completedCount = PrayerLog.computeCompletedCount(nextStatuses)
+            val nextJamaahFlags = Prayer.entries.associateWith { p ->
+                when {
+                    p == prayer && jamaahOverride != null -> jamaahOverride == true
+                    p == prayer && !newStatus.countsAsDone -> false
+                    else -> displayedLog.isJamaah(p)
+                }
+            }
 
             val logFields = if (!logExists) {
                 mapOf<String, Any>(
                     "userId" to uid,
                     "dateKey" to dateKey,
                     "statuses" to nextStatuses.entries.associate { (p, s) -> p.key to s.name },
-                    "jamaahFlags" to Prayer.entries.associate { p ->
-                        p.key to if (p == prayer && !newStatus.countsAsDone) false else displayedLog.isJamaah(p)
+                    "jamaahFlags" to nextJamaahFlags.entries.associate { (p, isJamaah) ->
+                        p.key to isJamaah
                     },
                     "completedCount" to completedCount,
                     "excused" to displayedLog.excused,
@@ -361,8 +372,8 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                     "completedCount" to completedCount,
                     "updatedAt" to ts
                 ).also { map ->
-                    if (!newStatus.countsAsDone) {
-                        map["jamaahFlags"] = mapOf(prayer.key to false)
+                    if (jamaahOverride != null || !newStatus.countsAsDone) {
+                        map["jamaahFlags"] = mapOf(prayer.key to nextJamaahFlags.getValue(prayer))
                     }
                 }
             }
@@ -404,70 +415,30 @@ class MihrabRepository(private val db: FirebaseFirestore) {
     }
 
     /**
-     * Toggles Jama'ah with a latency-compensated merge. When turning Jama'ah
-     * on for a prayer that isn't done yet, the status becomes ON_TIME.
+     * Toggles Jama'ah through the same atomic status/Qaza write path as a normal
+     * status edit. Promoting a missed prayer to On Time therefore also removes
+     * its auto-tracked Qaza debt when auto-tracking is enabled.
      */
     suspend fun toggleJamaah(
         dateKey: String,
         prayer: Prayer,
         isJamaah: Boolean,
         previousStatus: PrayerStatus,
-        displayedLog: PrayerLog = PrayerLog.emptyFor("", dateKey)
+        displayedLog: PrayerLog = PrayerLog.emptyFor("", dateKey),
+        autoTrackQaza: Boolean = false,
+        displayedLedger: QazaLedger = QazaLedger()
     ): Result<Unit> {
-        var path = "users/unauthenticated/prayerLogs/$dateKey"
-        var markedLogCreated = false
-        return try {
-            val uid = requireUserId()
-            require(DATE_KEY_REGEX.matches(dateKey)) { "Invalid dateKey format: $dateKey" }
-            val logRef = logsCol(uid).document(dateKey)
-            path = logRef.path
-
-            val logExists = ensureLogExists(logRef, dateKey)
-            if (!logExists) markedLogCreated = knownLogDates.add(dateKey)
-
-            val promoteToOnTime = isJamaah && !previousStatus.countsAsDone
-            val nextStatuses = Prayer.entries.associateWith { p ->
-                if (p == prayer && promoteToOnTime) PrayerStatus.ON_TIME else displayedLog.statusOf(p)
-            }
-            val completedCount = PrayerLog.computeCompletedCount(nextStatuses)
-            val ts = FieldValue.serverTimestamp()
-
-            val fields = if (!logExists) {
-                mapOf<String, Any>(
-                    "userId" to uid,
-                    "dateKey" to dateKey,
-                    "statuses" to nextStatuses.entries.associate { (p, s) -> p.key to s.name },
-                    "jamaahFlags" to Prayer.entries.associate { p ->
-                        p.key to if (p == prayer) isJamaah else displayedLog.isJamaah(p)
-                    },
-                    "completedCount" to completedCount,
-                    "excused" to displayedLog.excused,
-                    "notes" to Prayer.entries.associate { p -> p.key to displayedLog.noteFor(p).take(PrayerLog.MAX_NOTE_LENGTH) },
-                    "createdAt" to ts,
-                    "updatedAt" to ts
-                )
-            } else {
-                mutableMapOf<String, Any>(
-                    "userId" to uid,
-                    "dateKey" to dateKey,
-                    "jamaahFlags" to mapOf(prayer.key to isJamaah),
-                    "completedCount" to completedCount,
-                    "updatedAt" to ts
-                ).also { map ->
-                    if (promoteToOnTime) {
-                        map["statuses"] = mapOf(prayer.key to PrayerStatus.ON_TIME.name)
-                    }
-                }
-            }
-            logRef.set(fields, SetOptions.merge()).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (markedLogCreated && !serverLogDates.contains(dateKey)) knownLogDates.remove(dateKey)
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
-        }
+        val promoteToOnTime = isJamaah && !previousStatus.countsAsDone
+        return setPrayerStatus(
+            dateKey = dateKey,
+            prayer = prayer,
+            newStatus = if (promoteToOnTime) PrayerStatus.ON_TIME else displayedLog.statusOf(prayer),
+            autoTrackQaza = autoTrackQaza,
+            previousStatus = previousStatus,
+            displayedLog = displayedLog,
+            displayedLedger = displayedLedger,
+            jamaahOverride = isJamaah
+        ).map { Unit }
     }
 
     /**
@@ -598,12 +569,16 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             path = ref.path
 
             val oldCount = currentCount.coerceIn(0, MAX_QAZA_PER_PRAYER)
-            val newCount = (oldCount + delta).coerceIn(0, MAX_QAZA_PER_PRAYER)
+            val newCount = (oldCount.toLong() + delta.toLong())
+                .coerceIn(0L, MAX_QAZA_PER_PRAYER.toLong())
+                .toInt()
             val appliedDelta = newCount - oldCount
             if (appliedDelta == 0) return Result.success(Unit)
             val actualRemoved = (oldCount - newCount).coerceAtLeast(0)
             val madeUpDelta = if (countAsMadeUp && actualRemoved > 0) actualRemoved else 0
-            val nextMadeUp = (currentTotalMadeUp + madeUpDelta).coerceIn(0, MAX_TOTAL_MADE_UP)
+            val nextMadeUp = (currentTotalMadeUp.toLong() + madeUpDelta.toLong())
+                .coerceIn(0L, MAX_TOTAL_MADE_UP.toLong())
+                .toInt()
             val appliedMadeUp = nextMadeUp - currentTotalMadeUp.coerceIn(0, MAX_TOTAL_MADE_UP)
 
             val ledgerExists = ensureSingletonExists(ref, ledgerLoaded, knownLedgerExists, serverLedgerExists)
@@ -696,7 +671,9 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             path = ref.path
 
             val target = targetCount.coerceIn(1, 10_000)
-            val roundDone = (currentCount + 1) >= target
+            // Compare without adding to currentCount so malformed legacy values
+            // cannot overflow Int and bypass the round-completion branch.
+            val roundDone = currentCount >= target - 1
 
             val tasbihExists = ensureSingletonExists(ref, tasbihLoaded, knownTasbihExists, serverTasbihExists)
             if (!tasbihExists) markedTasbihCreated = knownTasbihExists.compareAndSet(false, true)
@@ -708,8 +685,10 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                     "selectedPresetId" to displayedState.selectedPresetId.ifBlank { "subhanallah" }.take(64),
                     "currentCount" to if (roundDone) 0 else (currentCount + 1).coerceIn(0, 1_000_000),
                     "targetCount" to target,
-                    "roundsCompleted" to (displayedState.roundsCompleted + if (roundDone) 1 else 0).coerceIn(0, 1_000_000),
-                    "lifetimeTotal" to (displayedState.lifetimeTotal + 1).coerceIn(0, 10_000_000),
+                    "roundsCompleted" to (displayedState.roundsCompleted.toLong() + (if (roundDone) 1L else 0L))
+                        .coerceIn(0L, 1_000_000L).toInt(),
+                    "lifetimeTotal" to (displayedState.lifetimeTotal.toLong() + 1L)
+                        .coerceIn(0L, 10_000_000L).toInt(),
                     "customPresets" to serializePresets(displayedState.customPresets),
                     "createdAt" to ts,
                     "updatedAt" to ts
@@ -943,6 +922,11 @@ class MihrabRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    private fun boundedInt(value: Any?, default: Int, min: Int, max: Int): Int {
+        val number = value as? Number ?: return default
+        return number.toLong().coerceIn(min.toLong(), max.toLong()).toInt()
+    }
+
     private fun parseQazaLedger(snap: DocumentSnapshot, uid: String): QazaLedger {
         if (!snap.exists()) return QazaLedger(userId = uid)
         val data = snap.getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return QazaLedger(userId = uid)
@@ -950,9 +934,9 @@ class MihrabRepository(private val db: FirebaseFirestore) {
         return QazaLedger(
             userId = (data["userId"] as? String) ?: uid,
             remaining = Prayer.entries.associateWith { p ->
-                ((remRaw?.get(p.key) as? Number)?.toInt() ?: 0).coerceIn(0, MAX_QAZA_PER_PRAYER)
+                boundedInt(remRaw?.get(p.key), 0, 0, MAX_QAZA_PER_PRAYER)
             },
-            totalMadeUp = ((data["totalMadeUp"] as? Number)?.toInt() ?: 0).coerceIn(0, MAX_TOTAL_MADE_UP),
+            totalMadeUp = boundedInt(data["totalMadeUp"], 0, 0, MAX_TOTAL_MADE_UP),
             createdAt = data["createdAt"] as? com.google.firebase.Timestamp,
             updatedAt = data["updatedAt"] as? com.google.firebase.Timestamp
         )
@@ -970,17 +954,17 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                 id = id,
                 label = label,
                 arabic = (m["arabic"] as? String).orEmpty(),
-                target = ((m["target"] as? Number)?.toInt() ?: 33).coerceIn(1, 10_000),
+                target = boundedInt(m["target"], 33, 1, 10_000),
                 isCustom = true
             )
         }
         return TasbihState(
             userId = (data["userId"] as? String) ?: uid,
             selectedPresetId = (data["selectedPresetId"] as? String)?.takeIf { it.isNotBlank() } ?: "subhanallah",
-            currentCount = ((data["currentCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
-            targetCount = ((data["targetCount"] as? Number)?.toInt() ?: 33).coerceIn(1, 10_000),
-            roundsCompleted = ((data["roundsCompleted"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
-            lifetimeTotal = ((data["lifetimeTotal"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+            currentCount = boundedInt(data["currentCount"], 0, 0, 1_000_000),
+            targetCount = boundedInt(data["targetCount"], 33, 1, 10_000),
+            roundsCompleted = boundedInt(data["roundsCompleted"], 0, 0, 1_000_000),
+            lifetimeTotal = boundedInt(data["lifetimeTotal"], 0, 0, 10_000_000),
             customPresets = presets,
             createdAt = data["createdAt"] as? com.google.firebase.Timestamp,
             updatedAt = data["updatedAt"] as? com.google.firebase.Timestamp

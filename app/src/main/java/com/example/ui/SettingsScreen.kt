@@ -72,11 +72,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +100,7 @@ import com.example.reminders.PrayerReminderScheduler
 import com.example.ui.theme.MihrabTheme
 import com.example.ui.theme.TabularNumeralStyle
 import com.google.firebase.auth.FirebaseUser
+import java.time.ZoneId
 
 @Composable
 fun SettingsScreen(
@@ -116,7 +120,8 @@ fun SettingsScreen(
     onToggleReminders: (Boolean) -> Unit,
     onSelectLeadTime: (Int) -> Unit,
     onOpenTour: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onRefreshReminders: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val locale = LocalLocale.current.platformLocale
@@ -180,7 +185,20 @@ fun SettingsScreen(
         }
     }
 
-    val hasExactAlarm = remember(prefs.remindersEnabled) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var exactAlarmResumeCount by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner, onRefreshReminders) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                exactAlarmResumeCount++
+                onRefreshReminders()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val hasExactAlarm = remember(prefs.remindersEnabled, exactAlarmResumeCount) {
         PrayerReminderScheduler.canScheduleExactAlarms(context)
     }
 
@@ -645,7 +663,12 @@ fun SettingsScreen(
                                         val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                                             data = Uri.fromParts("package", context.packageName, null)
                                         }
-                                        context.startActivity(intent)
+                                        runCatching { context.startActivity(intent) }.onFailure {
+                                            val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.fromParts("package", context.packageName, null)
+                                            }
+                                            runCatching { context.startActivity(detailsIntent) }
+                                        }
                                     }
                                 ) {
                                     Text("Allow Exact Alarms")
@@ -818,7 +841,10 @@ private fun CustomLocationDialog(
 
     val lat = latText.toDoubleOrNull()
     val lon = lonText.toDoubleOrNull()
-    val valid = lat != null && lat in -90.0..90.0 && lon != null && lon in -180.0..180.0 && tzText.isNotBlank()
+    val timezone = runCatching { ZoneId.of(tzText.trim()) }.getOrNull()
+    val timezoneInvalid = tzText.isNotBlank() && timezone == null
+    val valid = lat != null && lat in -90.0..90.0 &&
+        lon != null && lon in -180.0..180.0 && timezone != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -831,12 +857,21 @@ private fun CustomLocationDialog(
                 OutlinedTextField(value = label, onValueChange = { label = it.take(80) }, label = { Text("Label") }, singleLine = true)
                 OutlinedTextField(value = latText, onValueChange = { latText = it }, label = { Text("Latitude (-90..90)") }, singleLine = true)
                 OutlinedTextField(value = lonText, onValueChange = { lonText = it }, label = { Text("Longitude (-180..180)") }, singleLine = true)
-                OutlinedTextField(value = tzText, onValueChange = { tzText = it.take(64) }, label = { Text("IANA Timezone (e.g. Europe/London)") }, singleLine = true)
+                OutlinedTextField(
+                    value = tzText,
+                    onValueChange = { tzText = it.take(64) },
+                    label = { Text("IANA Timezone (e.g. Europe/London)") },
+                    singleLine = true,
+                    isError = timezoneInvalid,
+                    supportingText = {
+                        if (timezoneInvalid) Text("Enter a valid IANA timezone")
+                    }
+                )
             }
         },
         confirmButton = {
             Button(
-                onClick = { if (lat != null && lon != null) onSave(label, lat, lon, tzText) },
+                onClick = { if (valid && lat != null && lon != null) onSave(label, lat, lon, tzText) },
                 enabled = valid
             ) {
                 Text("Save")

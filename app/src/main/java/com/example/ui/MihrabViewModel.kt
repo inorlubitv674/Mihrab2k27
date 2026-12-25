@@ -223,6 +223,8 @@ class MihrabViewModel(
             .append(String.format(Locale.US, "%.4f", p.longitude)).append('|')
         append(p.calculationMethod.name).append('|').append(p.madhab.name).append('|')
         append(p.highLatitudeRule.name).append('|')
+        Prayer.entries.forEach { prayer -> append(p.adjustmentFor(prayer)).append(',') }
+        append('|')
         append(p.remindersEnabled).append('|')
         append(p.hijriOffsetDays).append('|')
         append(p.leadTimeMinutes).append('|')
@@ -285,8 +287,19 @@ class MihrabViewModel(
     fun currentLedger(): QazaLedger =
         (qazaLedgerState.value as? UiState.Success)?.data ?: QazaLedger(userId = userId)
 
+    /** Prevents a write built from fallback defaults while the real snapshot is unavailable. */
+    private fun rejectIfUnavailable(vararg states: UiState<*>): Boolean {
+        if (states.all { it is UiState.Success }) return false
+        _feedback.tryEmit(
+            FeedbackEvent.Message("Data is not available yet. Please try again.")
+        )
+        return true
+    }
+
     fun setPrayerStatus(dateKey: String, prayer: Prayer, newStatus: PrayerStatus) {
+        if (rejectIfUnavailable(preferencesState.value, prayerLogsState.value)) return
         val prefs = currentPreferences()
+        if (prefs.autoTrackQaza && rejectIfUnavailable(qazaLedgerState.value)) return
         val baseLog = optimisticBaseLog(dateKey)
         val prevStatus = baseLog.statusOf(prayer)
         val displayedLedger = currentLedger()
@@ -338,6 +351,10 @@ class MihrabViewModel(
     }
 
     fun toggleJamaah(dateKey: String, prayer: Prayer, isJamaah: Boolean) {
+        if (rejectIfUnavailable(preferencesState.value, prayerLogsState.value)) return
+        val prefs = currentPreferences()
+        if (prefs.autoTrackQaza && rejectIfUnavailable(qazaLedgerState.value)) return
+        val displayedLedger = currentLedger()
         val baseLog = optimisticBaseLog(dateKey)
         val prevStatus = baseLog.statusOf(prayer)
 
@@ -361,7 +378,9 @@ class MihrabViewModel(
                 prayer = prayer,
                 isJamaah = isJamaah,
                 previousStatus = prevStatus,
-                displayedLog = baseLog
+                displayedLog = baseLog,
+                autoTrackQaza = prefs.autoTrackQaza,
+                displayedLedger = displayedLedger
             ).onSuccess {
                 rollbackOptimistic(dateKey, seq)
             }.onFailure { err ->
@@ -372,6 +391,7 @@ class MihrabViewModel(
     }
 
     fun setDayExcused(dateKey: String, excused: Boolean) {
+        if (rejectIfUnavailable(prayerLogsState.value)) return
         val baseLog = optimisticBaseLog(dateKey)
         val seq = optimisticUpdate(dateKey) { copy(excused = excused) }
 
@@ -393,6 +413,7 @@ class MihrabViewModel(
     }
 
     fun setPrayerNote(dateKey: String, prayer: Prayer, note: String) {
+        if (rejectIfUnavailable(prayerLogsState.value)) return
         val baseLog = optimisticBaseLog(dateKey)
         val cleanNote = note.trim().take(PrayerLog.MAX_NOTE_LENGTH)
         val seq = optimisticUpdate(dateKey) {
@@ -450,6 +471,14 @@ class MihrabViewModel(
         savePreferences(currentPreferences().copy(remindersEnabled = enabled))
     }
 
+    /** Recomputes alarms after returning from system permission/settings screens. */
+    fun refreshReminders() {
+        val prefs = (preferencesState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { PrayerReminderScheduler.scheduleAll(appContext, prefs) }
+        }
+    }
+
     fun updateLeadTime(minutes: Int) {
         savePreferences(currentPreferences().copy(leadTimeMinutes = minutes))
     }
@@ -468,8 +497,9 @@ class MihrabViewModel(
             madhab = regionDefaults.madhab,
             highLatitudeRule = highLat
         )
-        savePreferences(updated)
-        _feedback.tryEmit(FeedbackEvent.Message("Location set to ${preset.name}."))
+        savePreferences(updated) {
+            _feedback.tryEmit(FeedbackEvent.Message("Location set to ${preset.name}."))
+        }
     }
 
     fun saveCustomCoordinates(
@@ -486,16 +516,20 @@ class MihrabViewModel(
             timezoneId = timezoneId.trim().ifBlank { "UTC" },
             highLatitudeRule = CountryDefaults.defaultHighLatitudeRule(latitude)
         )
-        savePreferences(updated)
-        _feedback.tryEmit(FeedbackEvent.Message("Custom location saved."))
+        savePreferences(updated) {
+            _feedback.tryEmit(FeedbackEvent.Message("Custom location saved."))
+        }
     }
 
     fun refreshGpsLocation() {
-        if (_isFetchingGps.value) return
+        if (_isFetchingGps.value || rejectIfUnavailable(preferencesState.value)) return
         viewModelScope.launch {
             _isFetchingGps.value = true
-            val result = LocationHelper.fetchCurrentLocation(appContext)
-            _isFetchingGps.value = false
+            val result = try {
+                LocationHelper.fetchCurrentLocation(appContext)
+            } finally {
+                _isFetchingGps.value = false
+            }
             result.onSuccess { resolved ->
                 val defaults = CountryDefaults.defaultsForCountry(resolved.countryCode)
                 val updated = currentPreferences().copy(
@@ -509,17 +543,20 @@ class MihrabViewModel(
                     madhab = defaults.madhab,
                     highLatitudeRule = CountryDefaults.defaultHighLatitudeRule(resolved.latitude)
                 )
-                savePreferences(updated)
-                _feedback.emit(FeedbackEvent.Message("Location updated to ${resolved.cityLabel}."))
+                savePreferences(updated) {
+                    _feedback.emit(FeedbackEvent.Message("Location updated to ${resolved.cityLabel}."))
+                }
             }.onFailure { err ->
                 _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "GPS lookup failed."))
             }
         }
     }
 
-    private fun savePreferences(prefs: UserPreferences) {
+    private fun savePreferences(prefs: UserPreferences, onSaved: () -> Unit = {}) {
+        if (rejectIfUnavailable(preferencesState.value)) return
         viewModelScope.launch {
             repository.savePreferences(prefs)
+                .onSuccess { onSaved() }
                 .onFailure { err ->
                     _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not save settings."))
                 }
@@ -527,6 +564,7 @@ class MihrabViewModel(
     }
 
     fun adjustQaza(prayer: Prayer, delta: Int, countAsMadeUp: Boolean) {
+        if (rejectIfUnavailable(qazaLedgerState.value)) return
         val ledger = currentLedger()
         val currentCount = ledger.countFor(prayer)
         val totalMadeUp = ledger.totalMadeUp
@@ -545,6 +583,7 @@ class MihrabViewModel(
     }
 
     fun setQazaBacklog(counts: Map<Prayer, Int>) {
+        if (rejectIfUnavailable(qazaLedgerState.value)) return
         val totalMadeUp = currentLedger().totalMadeUp
         viewModelScope.launch {
             repository.setQazaBacklog(counts, currentTotalMadeUp = totalMadeUp)
@@ -558,6 +597,7 @@ class MihrabViewModel(
     }
 
     fun incrementTasbih() {
+        if (rejectIfUnavailable(tasbihState.value)) return
         val state = (tasbihState.value as? UiState.Success)?.data ?: TasbihState(userId = userId)
         val target = state.targetCount
         val current = state.currentCount
@@ -573,6 +613,7 @@ class MihrabViewModel(
     }
 
     fun selectTasbihPreset(preset: TasbihPreset) {
+        if (rejectIfUnavailable(tasbihState.value)) return
         val state = (tasbihState.value as? UiState.Success)?.data ?: TasbihState(userId = userId)
         viewModelScope.launch {
             repository.selectTasbihPreset(preset, displayedState = state)
@@ -583,6 +624,7 @@ class MihrabViewModel(
     }
 
     fun resetTasbihCount() {
+        if (rejectIfUnavailable(tasbihState.value)) return
         val state = (tasbihState.value as? UiState.Success)?.data ?: TasbihState(userId = userId)
         viewModelScope.launch {
             repository.resetTasbihCount(displayedState = state)
@@ -593,6 +635,7 @@ class MihrabViewModel(
     }
 
     fun addCustomTasbihPreset(label: String, arabic: String, target: Int) {
+        if (rejectIfUnavailable(tasbihState.value)) return
         val state = (tasbihState.value as? UiState.Success)?.data ?: TasbihState(userId = userId)
         viewModelScope.launch {
             repository.addCustomTasbihPreset(label, arabic, target, state.customPresets, displayedState = state)
@@ -606,6 +649,7 @@ class MihrabViewModel(
     }
 
     fun generateQazaPlan(dailyMinutes: Int = 20) {
+        if (rejectIfUnavailable(preferencesState.value, prayerLogsState.value, qazaLedgerState.value)) return
         plannerJob?.cancel()
         val prefs = currentPreferences()
         val zoneId = PrayerTimeCalculator.resolveZoneId(prefs.timezoneId)

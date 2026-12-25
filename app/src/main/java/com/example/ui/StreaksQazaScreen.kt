@@ -68,6 +68,7 @@ import com.example.data.UserPreferences
 import com.example.domain.HeatmapDay
 import com.example.domain.PrayerTimeCalculator
 import com.example.domain.StreakCalculator
+import com.example.domain.StreakMetrics
 import com.example.ui.theme.MihrabTheme
 import com.example.ui.theme.TabularNumeralStyle
 import java.time.LocalDate
@@ -76,6 +77,7 @@ import java.time.LocalDate
 @Composable
 fun StreaksQazaScreen(
     prefs: UserPreferences,
+    metrics: StreakMetrics,
     logsByDate: Map<String, PrayerLog>,
     qazaLedger: QazaLedger,
     plannerState: PlannerUiState,
@@ -85,9 +87,6 @@ fun StreaksQazaScreen(
     onGeneratePlan: (dailyMinutes: Int) -> Unit,
     onClearPlanner: () -> Unit
 ) {
-    val zoneId = remember(prefs.timezoneId) { PrayerTimeCalculator.resolveZoneId(prefs.timezoneId) }
-    val today = remember(zoneId) { LocalDate.now(zoneId) }
-    val metrics = remember(logsByDate, today) { StreakCalculator.calculate(logsByDate, today) }
 
     var showEstimatorDialog by remember { mutableStateOf(false) }
     var showPlannerSheet by remember { mutableStateOf(false) }

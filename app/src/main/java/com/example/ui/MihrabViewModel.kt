@@ -22,6 +22,7 @@ import com.example.data.UserPreferences
 import com.example.domain.CountryDefaults
 import com.example.domain.PrayerTimeCalculator
 import com.example.domain.StreakCalculator
+import com.example.domain.StreakMetrics
 import com.example.platform.LocationHelper
 import com.example.reminders.PrayerReminderScheduler
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
@@ -100,6 +102,8 @@ class MihrabViewModel(
         combine(repository.observePrayerLogs(), _optimisticLogs) { base, overlay ->
             mergeLogs(base, overlay)
         }
+            // Merge + downstream work runs on Default, never on the main thread.
+            .flowOn(Dispatchers.Default)
             .map<Map<String, PrayerLog>, UiState<Map<String, PrayerLog>>> { UiState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -114,6 +118,36 @@ class MihrabViewModel(
                 started = SharingStarted.WhileSubscribed(5_000L),
                 initialValue = UiState.Loading
             )
+
+    /** Minute ticker so streak/“today” stay correct across midnight without a per-frame clock. */
+    private val minuteTick = kotlinx.coroutines.flow.flow {
+        while (true) {
+            emit(Unit)
+            delay(60_000L)
+        }
+    }
+
+    /**
+     * Streak + heatmap metrics computed off the main thread and cached. Previously
+     * every visit to the Streaks tab re-ran this on the main thread during composition.
+     */
+    val streakMetrics: StateFlow<StreakMetrics> = combine(
+        preferencesState,
+        prayerLogsState,
+        minuteTick
+    ) { prefsUi, logsUi, _ ->
+        val prefs = (prefsUi as? UiState.Success)?.data
+        val logs = (logsUi as? UiState.Success)?.data ?: emptyMap()
+        val zone = PrayerTimeCalculator.resolveZoneId(prefs?.timezoneId ?: "Asia/Riyadh")
+        StreakCalculator.calculate(logs, LocalDate.now(zone))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = StreakCalculator.calculate(emptyMap(), LocalDate.now())
+        )
 
     val qazaLedgerState: StateFlow<UiState<QazaLedger>> = observeAsUiState(
         repository.observeQazaLedger(),

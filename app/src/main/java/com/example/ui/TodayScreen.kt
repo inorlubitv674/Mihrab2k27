@@ -730,20 +730,24 @@ private fun StatusActionPill(
         targetValue = if (selected) selectedFg else MaterialTheme.colorScheme.onSurfaceVariant,
         label = "pill_fg"
     )
-    Box(
-        contentAlignment = Alignment.Center,
+    // Surface gives an immediate ripple (press feedback in the same frame as the
+    // touch) and proper button semantics, instead of a bare clickable Box that
+    // looked dead until the server round-trip finished.
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        contentColor = fg,
         modifier = modifier
-            .minimumInteractiveComponentSize()
             .height(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg
-        )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = fg
+            )
+        }
     }
 }

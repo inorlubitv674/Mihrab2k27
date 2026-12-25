@@ -1,6 +1,9 @@
 package com.example.platform
 
 import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -53,6 +56,14 @@ fun rememberCompassReading(
             state.value = CompassReading(sensorsAvailable = false)
             return@DisposableEffect onDispose {}
         }
+
+        // Sensor math runs on a dedicated background thread. Without a handler,
+        // SensorManager delivers ~60 events/s on the MAIN looper, competing with taps.
+        val sensorThread = HandlerThread("compass-sensor").apply { start() }
+        val sensorHandler = Handler(sensorThread.looper)
+        val mainHandler = Handler(Looper.getMainLooper())
+        var lastPublishMs = 0L
+        var lastPublished: CompassReading? = null
 
         val declination = try {
             GeomagneticField(
@@ -126,28 +137,41 @@ fun rememberCompassReading(
                     }
                     smoothedHeading = next
 
-                    state.value = CompassReading(
-                        trueHeadingDeg = next,
-                        declinationDeg = declination,
-                        accuracy = currentAccuracy,
-                        sensorsAvailable = true
-                    )
+                    // Throttle UI publishes to ~15 Hz and skip sub-half-degree jitter,
+                    // so the Qibla panel isn't recomposed for every raw sensor sample.
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val prevPublished = lastPublished
+                    val changedEnough = prevPublished == null ||
+                        prevPublished.accuracy != currentAccuracy ||
+                        kotlin.math.abs(QiblaCalculator.shortestAngleDiff(prevPublished.trueHeadingDeg, next)) >= 0.5
+                    if (changedEnough && now - lastPublishMs >= 66L) {
+                        lastPublishMs = now
+                        val reading = CompassReading(
+                            trueHeadingDeg = next,
+                            declinationDeg = declination,
+                            accuracy = currentAccuracy,
+                            sensorsAvailable = true
+                        )
+                        lastPublished = reading
+                        mainHandler.post { state.value = reading }
+                    }
                 }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
                 if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD) {
                     currentAccuracy = accuracy
-                    state.value = state.value.copy(accuracy = accuracy)
+                    mainHandler.post { state.value = state.value.copy(accuracy = accuracy) }
                 }
             }
         }
 
-        sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
-        sensorManager.registerListener(listener, magnet, SensorManager.SENSOR_DELAY_UI)
+        sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI, sensorHandler)
+        sensorManager.registerListener(listener, magnet, SensorManager.SENSOR_DELAY_UI, sensorHandler)
 
         onDispose {
             sensorManager.unregisterListener(listener)
+            sensorThread.quitSafely()
         }
     }
 

@@ -4,11 +4,11 @@ import android.content.Context
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +122,50 @@ class MihrabRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    /**
+     * Writes a document that may or may not exist yet, without a transaction.
+     *
+     * Firestore rules require every field on `create` but only the editable fields
+     * on `update`, so one merge-set can't satisfy both. Strategy:
+     *  1. `update` (latency-compensated; the common case, doc already exists).
+     *  2. If that is rejected, `set` the full document (first write of the day/user).
+     *  3. If the create also loses a race with another writer, retry `update` so the
+     *     real error (if any) surfaces.
+     * Note: on a missing doc, rules evaluate `existing()` and deny with
+     * PERMISSION_DENIED rather than NOT_FOUND, so the error code is not inspected.
+     */
+    private suspend fun upsert(
+        ref: DocumentReference,
+        updates: Map<String, Any>,
+        creates: Map<String, Any>
+    ) {
+        try {
+            ref.update(updates).await()
+            return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Doc probably doesn't exist yet — fall through to create.
+        }
+        try {
+            ref.set(creates).await()
+            return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Doc was created concurrently — fall through to update.
+        }
+        ref.update(updates).await()
+    }
+
+    private fun prayerStatusMap(prayer: Prayer, status: PrayerStatus): Map<String, String> =
+        Prayer.entries.associate { p ->
+            p.key to (if (p == prayer) status.name else PrayerStatus.UNLOGGED.name)
+        }
+
+    private fun prayerFlagMap(prayer: Prayer, value: Boolean): Map<String, Boolean> =
+        Prayer.entries.associate { p -> p.key to (p == prayer && value) }
+
     suspend fun savePreferences(prefs: UserPreferences): Result<Unit> {
         var path = "users/unauthenticated/settings/preferences"
         return try {
@@ -135,31 +179,33 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             val adjMap = Prayer.entries.associate { it.key to prefs.adjustmentFor(it) }
             val remMap = Prayer.entries.associate { it.key to prefs.isReminderOn(it) }
 
-            // Single latency-compensated merge — no read, no transaction.
-            // `createdAt` is intentionally omitted: merge-writes must not
-            // overwrite the original creation timestamp on every save.
-            ref.set(
-                mapOf(
+            val editable = mapOf(
+                "locationMode" to prefs.locationMode.name,
+                "cityLabel" to safeCity,
+                "latitude" to prefs.latitude.coerceIn(-90.0, 90.0),
+                "longitude" to prefs.longitude.coerceIn(-180.0, 180.0),
+                "timezoneId" to safeTz,
+                "countryCode" to safeCountry,
+                "calculationMethod" to prefs.calculationMethod.name,
+                "madhab" to prefs.madhab.name,
+                "highLatitudeRule" to prefs.highLatitudeRule.name,
+                "prayerAdjustments" to adjMap,
+                "hijriOffsetDays" to prefs.hijriOffsetDays.coerceIn(-2, 2),
+                "autoTrackQaza" to prefs.autoTrackQaza,
+                "remindersEnabled" to prefs.remindersEnabled,
+                "perPrayerReminders" to remMap,
+                "leadTimeMinutes" to safeLead
+            )
+            // `createdAt` is immutable per rules: only set on create.
+            upsert(
+                ref = ref,
+                updates = editable + ("updatedAt" to FieldValue.serverTimestamp()),
+                creates = editable + mapOf(
                     "userId" to uid,
-                    "locationMode" to prefs.locationMode.name,
-                    "cityLabel" to safeCity,
-                    "latitude" to prefs.latitude.coerceIn(-90.0, 90.0),
-                    "longitude" to prefs.longitude.coerceIn(-180.0, 180.0),
-                    "timezoneId" to safeTz,
-                    "countryCode" to safeCountry,
-                    "calculationMethod" to prefs.calculationMethod.name,
-                    "madhab" to prefs.madhab.name,
-                    "highLatitudeRule" to prefs.highLatitudeRule.name,
-                    "prayerAdjustments" to adjMap,
-                    "hijriOffsetDays" to prefs.hijriOffsetDays.coerceIn(-2, 2),
-                    "autoTrackQaza" to prefs.autoTrackQaza,
-                    "remindersEnabled" to prefs.remindersEnabled,
-                    "perPrayerReminders" to remMap,
-                    "leadTimeMinutes" to safeLead,
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                SetOptions.merge()
-            ).await()
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -170,66 +216,60 @@ class MihrabRepository(private val db: FirebaseFirestore) {
     }
 
     /**
-     * Marks a prayer status with a latency-compensated merge and, when
-     * [autoTrackQaza] is enabled, applies the MISSED delta to the Qaza ledger
-     * via `FieldValue.increment` in the same atomic batch. [previousStatus]
-     * is the currently displayed status (supplied by the ViewModel's
-     * optimistic state) so no server read is needed to compute the delta.
-     * Returns the applied Qaza delta (+1 / -1 / 0).
+     * Sets one prayer's status. [completedCount] is the value after this change and
+     * [currentQazaCount] the displayed Qaza count for this prayer; both come from the
+     * ViewModel so no read is needed. Rules require `completedCount` to stay in sync.
+     * Returns the Qaza delta applied (+1 / -1 / 0).
      */
     suspend fun setPrayerStatus(
         dateKey: String,
         prayer: Prayer,
         newStatus: PrayerStatus,
+        completedCount: Int,
         autoTrackQaza: Boolean,
-        previousStatus: PrayerStatus
+        previousStatus: PrayerStatus,
+        currentQazaCount: Int
     ): Result<Int> {
         var path = "users/unauthenticated/prayerLogs/$dateKey"
         return try {
             val uid = requireUserId()
             require(DATE_KEY_REGEX.matches(dateKey)) { "Invalid dateKey format: $dateKey" }
             val logRef = logsCol(uid).document(dateKey)
-            val qazaRef = ledgerRef(uid)
             path = logRef.path
+
+            val updates = mutableMapOf<String, Any>(
+                "statuses.${prayer.key}" to newStatus.name,
+                "completedCount" to completedCount.coerceIn(0, 5),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!newStatus.countsAsDone) {
+                updates["jamaahFlags.${prayer.key}"] = false
+            }
+            val creates = mapOf(
+                "userId" to uid,
+                "dateKey" to dateKey,
+                "statuses" to prayerStatusMap(prayer, newStatus),
+                "jamaahFlags" to prayerFlagMap(prayer, false),
+                "completedCount" to completedCount.coerceIn(0, 5),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            upsert(logRef, updates, creates)
 
             val becameMissed = previousStatus != PrayerStatus.MISSED && newStatus == PrayerStatus.MISSED
             val leftMissed = previousStatus == PrayerStatus.MISSED && newStatus != PrayerStatus.MISSED
             val qazaDelta = when {
                 !autoTrackQaza -> 0
-                becameMissed -> 1
-                leftMissed -> -1
+                becameMissed && currentQazaCount < MAX_QAZA_PER_PRAYER -> 1
+                leftMissed && currentQazaCount > 0 -> -1
                 else -> 0
             }
-
-            // Nested single-key merge: creates the doc if needed, preserves
-            // every other prayer's status/jamaah without reading the doc.
-            // `completedCount` is not written — parsers recompute it from
-            // `statuses`, so a stale stored value can never drift.
-            val logFields = mutableMapOf<String, Any>(
-                "userId" to uid,
-                "dateKey" to dateKey,
-                "statuses" to mapOf(prayer.key to newStatus.name),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!newStatus.countsAsDone) {
-                logFields["jamaahFlags"] = mapOf(prayer.key to false)
-            }
-
-            val batch = db.batch()
-            batch.set(logRef, logFields, SetOptions.merge())
             if (qazaDelta != 0) {
-                batch.set(
-                    qazaRef,
-                    mapOf(
-                        "userId" to uid,
-                        "remaining" to mapOf(prayer.key to FieldValue.increment(qazaDelta.toLong())),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    ),
-                    SetOptions.merge()
-                )
+                // Qaza is a secondary effect: the prayer status is already saved, so a
+                // ledger failure is reported but does not roll the prayer back.
+                runCatching { applyQazaDelta(uid, prayer, qazaDelta, currentQazaCount) }
+                    .onFailure { handleFirestoreError(it, OperationType.WRITE, ledgerRef(uid).path) }
             }
-            batch.commit().await()
-
             Result.success(qazaDelta)
         } catch (e: CancellationException) {
             throw e
@@ -239,17 +279,38 @@ class MihrabRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    private suspend fun applyQazaDelta(uid: String, prayer: Prayer, delta: Int, currentCount: Int) {
+        val newCount = (currentCount + delta).coerceIn(0, MAX_QAZA_PER_PRAYER)
+        val remaining = Prayer.entries.associate { p ->
+            p.key to if (p == prayer) newCount else 0
+        }
+        upsert(
+            ref = ledgerRef(uid),
+            updates = mapOf(
+                "remaining.${prayer.key}" to newCount,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ),
+            creates = mapOf(
+                "userId" to uid,
+                "remaining" to remaining,
+                "totalMadeUp" to 0,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+    }
+
     /**
-     * Toggles Jama'ah with a latency-compensated merge. When turning Jama'ah
-     * on for a prayer that isn't done yet, the status becomes ON_TIME
-     * (mirrors the previous transaction semantics). [previousStatus] is the
-     * displayed status from the ViewModel.
+     * Toggles Jama'ah. Turning it on for a prayer not yet done also sets ON_TIME
+     * (matches the previous transaction semantics). [completedCount] is the value
+     * after the change.
      */
     suspend fun toggleJamaah(
         dateKey: String,
         prayer: Prayer,
         isJamaah: Boolean,
-        previousStatus: PrayerStatus
+        previousStatus: PrayerStatus,
+        completedCount: Int
     ): Result<Unit> {
         var path = "users/unauthenticated/prayerLogs/$dateKey"
         return try {
@@ -258,16 +319,24 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             val logRef = logsCol(uid).document(dateKey)
             path = logRef.path
 
-            val fields = mutableMapOf<String, Any>(
-                "userId" to uid,
-                "dateKey" to dateKey,
-                "jamaahFlags" to mapOf(prayer.key to isJamaah),
+            val setOnTime = isJamaah && !previousStatus.countsAsDone
+            val newStatus = if (setOnTime) PrayerStatus.ON_TIME else previousStatus
+            val updates = mutableMapOf<String, Any>(
+                "jamaahFlags.${prayer.key}" to isJamaah,
+                "completedCount" to completedCount.coerceIn(0, 5),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (isJamaah && !previousStatus.countsAsDone) {
-                fields["statuses"] = mapOf(prayer.key to PrayerStatus.ON_TIME.name)
-            }
-            logRef.set(fields, SetOptions.merge()).await()
+            if (setOnTime) updates["statuses.${prayer.key}"] = PrayerStatus.ON_TIME.name
+            val creates = mapOf(
+                "userId" to uid,
+                "dateKey" to dateKey,
+                "statuses" to prayerStatusMap(prayer, newStatus),
+                "jamaahFlags" to prayerFlagMap(prayer, isJamaah),
+                "completedCount" to completedCount.coerceIn(0, 5),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            upsert(logRef, updates, creates)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -278,9 +347,8 @@ class MihrabRepository(private val db: FirebaseFirestore) {
     }
 
     /**
-     * Adjusts one Qaza counter with `FieldValue.increment`. [currentCount] /
-     * [currentTotalMadeUp] are the displayed values (ViewModel) used only to
-     * clamp the delta at 0 and to compute how many were made up — no read.
+     * Adjusts one Qaza counter. [currentCount] / [currentTotalMadeUp] are the displayed
+     * values, used to clamp the delta at 0 and at the rules' maximums.
      */
     suspend fun adjustQaza(
         prayer: Prayer,
@@ -299,24 +367,29 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             val newCount = (oldCount + delta).coerceIn(0, MAX_QAZA_PER_PRAYER)
             val appliedDelta = newCount - oldCount
             if (appliedDelta == 0) return Result.success(Unit)
-            val actualRemoved = (oldCount - newCount).coerceAtLeast(0)
-            val madeUpDelta = if (countAsMadeUp && actualRemoved > 0) actualRemoved else 0
+            val madeUpDelta = if (countAsMadeUp && appliedDelta < 0) -appliedDelta else 0
+            val oldMadeUp = currentTotalMadeUp.coerceIn(0, MAX_TOTAL_MADE_UP)
+            val appliedMadeUp = (oldMadeUp + madeUpDelta).coerceIn(0, MAX_TOTAL_MADE_UP) - oldMadeUp
 
-            val fields = mutableMapOf<String, Any>(
-                "userId" to uid,
-                "remaining" to mapOf(prayer.key to FieldValue.increment(appliedDelta.toLong())),
+            val updates = mutableMapOf<String, Any>(
+                "remaining.${prayer.key}" to FieldValue.increment(appliedDelta.toLong()),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (madeUpDelta != 0) {
-                // Clamp totalMadeUp at MAX on the client; the server value is
-                // also coerced on read, so a concurrent overflow self-heals.
-                val nextMadeUp = (currentTotalMadeUp + madeUpDelta).coerceIn(0, MAX_TOTAL_MADE_UP)
-                val appliedMadeUp = nextMadeUp - currentTotalMadeUp.coerceIn(0, MAX_TOTAL_MADE_UP)
-                if (appliedMadeUp != 0) {
-                    fields["totalMadeUp"] = FieldValue.increment(appliedMadeUp.toLong())
-                }
+            if (appliedMadeUp != 0) {
+                updates["totalMadeUp"] = FieldValue.increment(appliedMadeUp.toLong())
             }
-            ref.set(fields, SetOptions.merge()).await()
+            val remaining = Prayer.entries.associate { p -> p.key to if (p == prayer) newCount else 0 }
+            upsert(
+                ref = ref,
+                updates = updates,
+                creates = mapOf(
+                    "userId" to uid,
+                    "remaining" to remaining,
+                    "totalMadeUp" to (oldMadeUp + appliedMadeUp).coerceIn(0, MAX_TOTAL_MADE_UP),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -334,14 +407,20 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             path = ref.path
             val remMap = Prayer.entries.associate { it.key to (counts[it] ?: 0).coerceIn(0, MAX_QAZA_PER_PRAYER) }
 
-            ref.set(
-                mapOf(
-                    "userId" to uid,
+            upsert(
+                ref = ref,
+                updates = mapOf(
                     "remaining" to remMap,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
-                SetOptions.merge()
-            ).await()
+                creates = mapOf(
+                    "userId" to uid,
+                    "remaining" to remMap,
+                    "totalMadeUp" to 0,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -352,10 +431,8 @@ class MihrabRepository(private val db: FirebaseFirestore) {
     }
 
     /**
-     * Increments the Tasbih counter with `FieldValue.increment` merges —
-     * no transaction, so every tap updates instantly via latency
-     * compensation. [currentCount] / [targetCount] are the displayed values
-     * used to detect the round wrap. Returns true when a round completed.
+     * Increments the Tasbih counter. [currentCount] / [targetCount] are the displayed
+     * values, used to detect a completed round. Returns true when a round completed.
      */
     suspend fun incrementTasbih(targetCount: Int, currentCount: Int): Result<Boolean> {
         var path = "users/unauthenticated/tasbih/state"
@@ -367,20 +444,32 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             val target = targetCount.coerceIn(1, 10_000)
             val roundDone = (currentCount + 1) >= target
 
-            val fields = mutableMapOf<String, Any>(
-                "userId" to uid,
+            val updates = mutableMapOf<String, Any>(
                 "targetCount" to target,
                 "lifetimeTotal" to FieldValue.increment(1L),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (roundDone) {
-                fields["currentCount"] = 0
-                fields["roundsCompleted"] = FieldValue.increment(1L)
+                updates["currentCount"] = 0
+                updates["roundsCompleted"] = FieldValue.increment(1L)
             } else {
-                fields["currentCount"] = FieldValue.increment(1L)
+                updates["currentCount"] = FieldValue.increment(1L)
             }
-            ref.set(fields, SetOptions.merge()).await()
-
+            upsert(
+                ref = ref,
+                updates = updates,
+                creates = mapOf(
+                    "userId" to uid,
+                    "selectedPresetId" to "subhanallah",
+                    "currentCount" to if (roundDone) 0 else 1,
+                    "targetCount" to target,
+                    "roundsCompleted" to if (roundDone) 1 else 0,
+                    "lifetimeTotal" to 1,
+                    "customPresets" to emptyList<Map<String, Any>>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             Result.success(roundDone)
         } catch (e: CancellationException) {
             throw e
@@ -397,16 +486,19 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             val ref = tasbihRef(uid)
             path = ref.path
             val safeTarget = preset.target.coerceIn(1, 10_000)
-            ref.set(
-                mapOf(
-                    "userId" to uid,
+            upsert(
+                ref = ref,
+                updates = mapOf(
                     "selectedPresetId" to preset.id.take(64),
                     "currentCount" to 0,
                     "targetCount" to safeTarget,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
-                SetOptions.merge()
-            ).await()
+                creates = tasbihCreateFields(uid) + mapOf(
+                    "selectedPresetId" to preset.id.take(64),
+                    "targetCount" to safeTarget
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -422,17 +514,15 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             val ref = tasbihRef(uid)
             path = ref.path
-            // Merge-zero: preserves lifetimeTotal and presets, creates a
-            // zeroed doc if the user never used Tasbih (harmless).
-            ref.set(
-                mapOf(
-                    "userId" to uid,
+            upsert(
+                ref = ref,
+                updates = mapOf(
                     "currentCount" to 0,
                     "roundsCompleted" to 0,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
-                SetOptions.merge()
-            ).await()
+                creates = tasbihCreateFields(uid)
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -463,18 +553,22 @@ class MihrabRepository(private val db: FirebaseFirestore) {
                 target = safeTarget,
                 isCustom = true
             )
-            val updated = (currentPresets + newPreset).takeLast(15)
-            ref.set(
-                mapOf(
-                    "userId" to uid,
+            val presets = serializePresets((currentPresets + newPreset).takeLast(15))
+            upsert(
+                ref = ref,
+                updates = mapOf(
                     "selectedPresetId" to newPreset.id,
                     "currentCount" to 0,
                     "targetCount" to safeTarget,
-                    "customPresets" to serializePresets(updated),
+                    "customPresets" to presets,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
-                SetOptions.merge()
-            ).await()
+                creates = tasbihCreateFields(uid) + mapOf(
+                    "selectedPresetId" to newPreset.id,
+                    "targetCount" to safeTarget,
+                    "customPresets" to presets
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -483,6 +577,19 @@ class MihrabRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    /** Full set of Tasbih fields required by rules on create. */
+    private fun tasbihCreateFields(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "selectedPresetId" to "subhanallah",
+        "currentCount" to 0,
+        "targetCount" to 33,
+        "roundsCompleted" to 0,
+        "lifetimeTotal" to 0,
+        "customPresets" to emptyList<Map<String, Any>>(),
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
 
     private fun serializePresets(presets: List<TasbihPreset>): List<Map<String, Any>> =
         presets.take(15).map { p ->

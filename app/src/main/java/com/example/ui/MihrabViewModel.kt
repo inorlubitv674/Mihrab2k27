@@ -228,11 +228,13 @@ class MihrabViewModel(
         return out
     }
 
-    private fun optimisticUpdate(dateKey: String, mutate: PrayerLog.() -> PrayerLog) {
+    private fun optimisticUpdate(dateKey: String, mutate: PrayerLog.() -> PrayerLog): PrayerLog {
         val current = _optimisticLogs.value[dateKey]
             ?: currentLogs()[dateKey]
             ?: PrayerLog(userId = userId, dateKey = dateKey)
-        _optimisticLogs.value = _optimisticLogs.value + (dateKey to current.mutate())
+        val updated = current.mutate()
+        _optimisticLogs.value = _optimisticLogs.value + (dateKey to updated)
+        return updated
     }
 
     /** Removes the optimistic overlay for [dateKey] (on success: listener already has it; on failure: revert). */
@@ -254,7 +256,7 @@ class MihrabViewModel(
         val prevStatus = currentLogs()[dateKey]?.statusOf(prayer) ?: PrayerStatus.UNLOGGED
 
         // Optimistic: reflect the tap immediately, before any network call.
-        optimisticUpdate(dateKey) {
+        val updatedLog = optimisticUpdate(dateKey) {
             val newStatuses = statuses.toMutableMap().apply { put(prayer, newStatus) }
             copy(
                 statuses = newStatuses,
@@ -272,8 +274,10 @@ class MihrabViewModel(
                 dateKey = dateKey,
                 prayer = prayer,
                 newStatus = newStatus,
+                completedCount = updatedLog.completedCount,
                 autoTrackQaza = prefs.autoTrackQaza,
-                previousStatus = prevStatus
+                previousStatus = prevStatus,
+                currentQazaCount = currentLedger().countFor(prayer)
             )
             result.onSuccess { qazaDelta ->
                 // Firestore already applied this write to its local cache, so the
@@ -303,7 +307,7 @@ class MihrabViewModel(
     fun toggleJamaah(dateKey: String, prayer: Prayer, isJamaah: Boolean) {
         val prevStatus = currentLogs()[dateKey]?.statusOf(prayer) ?: PrayerStatus.UNLOGGED
 
-        optimisticUpdate(dateKey) {
+        val updatedLog = optimisticUpdate(dateKey) {
             val newJamaah = jamaahFlags.toMutableMap().apply { put(prayer, isJamaah) }
             val newStatuses = if (isJamaah && !prevStatus.countsAsDone) {
                 statuses.toMutableMap().apply { put(prayer, PrayerStatus.ON_TIME) }
@@ -322,7 +326,8 @@ class MihrabViewModel(
                 dateKey = dateKey,
                 prayer = prayer,
                 isJamaah = isJamaah,
-                previousStatus = prevStatus
+                previousStatus = prevStatus,
+                completedCount = updatedLog.completedCount
             ).onSuccess {
                 rollbackOptimistic(dateKey)
             }.onFailure { err ->

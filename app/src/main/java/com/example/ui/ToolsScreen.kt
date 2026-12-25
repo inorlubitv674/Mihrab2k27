@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -86,6 +87,23 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private data class CompassTickVector(
+    val cos: Float,
+    val sin: Float,
+    val isCardinal: Boolean,
+    val isNorth: Boolean
+)
+
+private val COMPASS_TICK_VECTORS: List<CompassTickVector> = (0 until 360 step 15).map { deg ->
+    val rad = Math.toRadians(deg.toDouble() - 90.0)
+    CompassTickVector(
+        cos = cos(rad).toFloat(),
+        sin = sin(rad).toFloat(),
+        isCardinal = deg % 90 == 0,
+        isNorth = deg == 0
+    )
+}
+
 @Composable
 fun ToolsScreen(
     prefs: UserPreferences,
@@ -105,7 +123,7 @@ fun ToolsScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "header", contentType = "header") {
                 Column {
                     Text(
                         text = "Qibla & Dhikr",
@@ -121,7 +139,7 @@ fun ToolsScreen(
                 }
             }
 
-            item {
+            item(key = "tool_switcher", contentType = "switcher") {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = activeTool == 0,
@@ -143,11 +161,11 @@ fun ToolsScreen(
             }
 
             if (activeTool == 0) {
-                item {
+                item(key = "qibla_panel", contentType = "qibla") {
                     QiblaCompassPanel(prefs = prefs)
                 }
             } else {
-                item {
+                item(key = "tasbih_panel", contentType = "tasbih") {
                     DigitalTasbihPanel(
                         tasbihState = tasbihState,
                         onIncrement = onIncrementTasbih,
@@ -158,7 +176,7 @@ fun ToolsScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }
@@ -255,65 +273,12 @@ private fun QiblaCompassPanel(prefs: UserPreferences) {
                     contentDescription = "Qibla compass dial pointing toward Makkah. Heading ${compass.trueHeadingDeg.roundToInt()} degrees true north, Qibla at ${qiblaBearing.roundToInt()} degrees."
                 }
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val radius = size.minDimension / 2f - 10.dp.toPx()
-                val center = Offset(size.width / 2f, size.height / 2f)
-
-                // Soft outer alignment halo when locked
-                if (aligned) {
-                    drawCircle(
-                        color = goldColor.copy(alpha = 0.2f),
-                        radius = radius + 8.dp.toPx(),
-                        center = center
-                    )
-                }
-
-                // Dial body
-                drawCircle(color = surfaceColor, radius = radius, center = center)
-                drawCircle(
-                    color = ringColor,
-                    radius = radius,
-                    center = center,
-                    style = Stroke(width = if (aligned) 4.dp.toPx() else 2.dp.toPx())
-                )
-                drawCircle(
-                    color = borderColor,
-                    radius = radius * 0.78f,
-                    center = center,
-                    style = Stroke(width = 1.dp.toPx())
-                )
-
-                // Fixed device top index notch
-                drawLine(
-                    color = if (aligned) goldColor else onSurfaceColor,
-                    start = Offset(center.x, center.y - radius - 8.dp.toPx()),
-                    end = Offset(center.x, center.y - radius + 12.dp.toPx()),
-                    strokeWidth = 3.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-
-                // Rotate dial ticks and Qibla needle relative to true north
-                rotate(degrees = dialRotation, pivot = center) {
-                    for (deg in 0 until 360 step 15) {
-                        val rad = Math.toRadians(deg.toDouble() - 90.0)
-                        val isCardinal = deg % 90 == 0
-                        val inner = radius * if (isCardinal) 0.80f else 0.88f
-                        val outer = radius * 0.96f
-                        drawLine(
-                            color = when {
-                                deg == 0 -> northColor
-                                isCardinal -> onSurfaceColor.copy(alpha = 0.75f)
-                                else -> borderColor
-                            },
-                            start = Offset(center.x + (inner * cos(rad)).toFloat(), center.y + (inner * sin(rad)).toFloat()),
-                            end = Offset(center.x + (outer * cos(rad)).toFloat(), center.y + (outer * sin(rad)).toFloat()),
-                            strokeWidth = if (isCardinal) 2.5.dp.toPx() else 1.2.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                    }
-
-                    // Qibla directional arrow rotated to Kaaba bearing
-                    rotate(degrees = arrowRotation, pivot = center) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val radius = size.minDimension / 2f - 10.dp.toPx()
+                        val center = Offset(size.width / 2f, size.height / 2f)
                         val tipY = center.y - radius * 0.74f
                         val arrowPath = Path().apply {
                             moveTo(center.x, tipY)
@@ -322,23 +287,93 @@ private fun QiblaCompassPanel(prefs: UserPreferences) {
                             lineTo(center.x + 12.dp.toPx(), tipY + 26.dp.toPx())
                             close()
                         }
-                        drawLine(
-                            color = ringColor,
-                            start = center,
-                            end = Offset(center.x, tipY + 19.dp.toPx()),
-                            strokeWidth = 3.5.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                        drawPath(path = arrowPath, color = goldColor)
-                        // Small Kaaba square indicator near tip
-                        drawCircle(
-                            color = if (aligned) goldColor else ringColor,
-                            radius = 7.dp.toPx(),
-                            center = center
-                        )
+                        val tickStrokeCardinal = 2.5.dp.toPx()
+                        val tickStrokeMinor = 1.2.dp.toPx()
+                        val outerStroke = Stroke(width = 4.dp.toPx())
+                        val normalStroke = Stroke(width = 2.dp.toPx())
+                        val innerStroke = Stroke(width = 1.dp.toPx())
+                        val haloRadius = radius + 8.dp.toPx()
+                        val indexTop = Offset(center.x, center.y - radius - 8.dp.toPx())
+                        val indexBottom = Offset(center.x, center.y - radius + 12.dp.toPx())
+                        val arrowBase = Offset(center.x, tipY + 19.dp.toPx())
+                        val indexStrokeWidth = 3.dp.toPx()
+                        val shaftStrokeWidth = 3.5.dp.toPx()
+                        val centerDotRadius = 7.dp.toPx()
+                        val ticks = COMPASS_TICK_VECTORS.map { tick ->
+                            val inner = radius * if (tick.isCardinal) 0.80f else 0.88f
+                            val outer = radius * 0.96f
+                            Triple(
+                                Offset(center.x + inner * tick.cos, center.y + inner * tick.sin),
+                                Offset(center.x + outer * tick.cos, center.y + outer * tick.sin),
+                                tick
+                            )
+                        }
+
+                        onDrawBehind {
+                            if (aligned) {
+                                drawCircle(
+                                    color = goldColor.copy(alpha = 0.2f),
+                                    radius = haloRadius,
+                                    center = center
+                                )
+                            }
+
+                            drawCircle(color = surfaceColor, radius = radius, center = center)
+                            drawCircle(
+                                color = ringColor,
+                                radius = radius,
+                                center = center,
+                                style = if (aligned) outerStroke else normalStroke
+                            )
+                            drawCircle(
+                                color = borderColor,
+                                radius = radius * 0.78f,
+                                center = center,
+                                style = innerStroke
+                            )
+
+                            drawLine(
+                                color = if (aligned) goldColor else onSurfaceColor,
+                                start = indexTop,
+                                end = indexBottom,
+                                strokeWidth = indexStrokeWidth,
+                                cap = StrokeCap.Round
+                            )
+
+                            rotate(degrees = dialRotation, pivot = center) {
+                                for ((start, end, tick) in ticks) {
+                                    drawLine(
+                                        color = when {
+                                            tick.isNorth -> northColor
+                                            tick.isCardinal -> onSurfaceColor.copy(alpha = 0.75f)
+                                            else -> borderColor
+                                        },
+                                        start = start,
+                                        end = end,
+                                        strokeWidth = if (tick.isCardinal) tickStrokeCardinal else tickStrokeMinor,
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+
+                                rotate(degrees = arrowRotation, pivot = center) {
+                                    drawLine(
+                                        color = ringColor,
+                                        start = center,
+                                        end = arrowBase,
+                                        strokeWidth = shaftStrokeWidth,
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawPath(path = arrowPath, color = goldColor)
+                                    drawCircle(
+                                        color = if (aligned) goldColor else ringColor,
+                                        radius = centerDotRadius,
+                                        center = center
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-            }
+            )
         }
 
         // Alignment Readout Pill

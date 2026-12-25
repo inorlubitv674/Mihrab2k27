@@ -212,6 +212,7 @@ fun MihrabApp(currentUserId: String) {
                             MihrabDestination.TODAY -> TodayScreen(
                                 prefs = prefs,
                                 logsByDate = logs,
+                                currentStreak = streakMetrics.currentStreak,
                                 isLoading = isLoading,
                                 errorMessage = errorMsg,
                                 onSetStatus = viewModel::setPrayerStatus,

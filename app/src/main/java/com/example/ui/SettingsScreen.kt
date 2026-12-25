@@ -184,7 +184,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "header", contentType = "header") {
                 Column {
                     Text(
                         text = "Preferences & Sync",
@@ -201,7 +201,7 @@ fun SettingsScreen(
             }
 
             // Account Card
-            item {
+            item(key = "account", contentType = "account") {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -271,7 +271,7 @@ fun SettingsScreen(
             }
 
             // Location & Timezone Card
-            item {
+            item(key = "location", contentType = "location") {
                 SettingsCard(title = "Location & Timezone", icon = Icons.Outlined.LocationOn) {
                     Text(
                         text = prefs.cityLabel,
@@ -347,7 +347,7 @@ fun SettingsScreen(
             }
 
             // Calculation Preferences Card
-            item {
+            item(key = "calculation", contentType = "calculation") {
                 SettingsCard(title = "Prayer Calculation", icon = Icons.Outlined.Tune) {
                     Text("Calculation Method", style = MaterialTheme.typography.labelLarge)
                     Text(
@@ -418,7 +418,7 @@ fun SettingsScreen(
             }
 
             // Reminders Card
-            item {
+            item(key = "reminders", contentType = "reminders") {
                 SettingsCard(title = "Prayer Reminders", icon = Icons.Outlined.NotificationsActive) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -622,7 +622,7 @@ fun SettingsScreen(
             }
 
             // App Tour & Guide Card
-            item {
+            item(key = "tour", contentType = "tour") {
                 SettingsCard(title = "App Tour & Guide", icon = Icons.AutoMirrored.Outlined.MenuBook) {
                     Text(
                         text = "Revisit the step-by-step walkthrough covering daily prayer logging, streaks, Qaza, Qibla, Tasbih, alert tones, and home screen widgets.",
@@ -648,7 +648,7 @@ fun SettingsScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 

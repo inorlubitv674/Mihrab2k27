@@ -1,18 +1,12 @@
 package com.example.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,11 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,7 +28,6 @@ import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -50,7 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,7 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,14 +59,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.LocationMode
 import com.example.data.Prayer
@@ -98,6 +86,7 @@ import java.util.Locale
 fun TodayScreen(
     prefs: UserPreferences,
     logsByDate: Map<String, PrayerLog>,
+    currentStreak: Int,
     isLoading: Boolean,
     errorMessage: String?,
     onSetStatus: (dateKey: String, prayer: Prayer, status: PrayerStatus) -> Unit,
@@ -106,31 +95,50 @@ fun TodayScreen(
     onOpenSettings: () -> Unit
 ) {
     val zoneId = remember(prefs.timezoneId) { PrayerTimeCalculator.resolveZoneId(prefs.timezoneId) }
-    // The countdown only needs minute-level precision, so tick every 15s
-    // instead of every second. The old 1s ticker recomposed the whole
-    // LazyColumn 60x/minute and competed with taps on the main thread.
     var now by remember { mutableStateOf(Instant.now()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(15_000L)
-            now = Instant.now()
-        }
+    val today = remember(now.atZone(zoneId).toLocalDate()) { now.atZone(zoneId).toLocalDate() }
+    val nextPrayer = remember(now.epochSecond / 60, prefs) {
+        PrayerTimeCalculator.nextPrayer(now, prefs)
     }
 
-    val today = remember(now, zoneId) { now.atZone(zoneId).toLocalDate() }
+    // Only wake up at the next prayer trigger or once per minute for date rollover;
+    // the live countdown ticks inside a tiny leaf Text composable inside HeroPrayerCard.
+    LaunchedEffect(nextPrayer.triggerAt) {
+        val msUntilTrigger = nextPrayer.triggerAt.toEpochMilli() - System.currentTimeMillis()
+        delay(msUntilTrigger.coerceIn(1_000L, 60_000L))
+        now = Instant.now()
+    }
+
     var selectedDate by remember(today) { mutableStateOf(today) }
     val selectedDateKey = remember(selectedDate) { StreakCalculator.formatDateKey(selectedDate) }
     val schedule = remember(selectedDate, prefs) {
         PrayerTimeCalculator.calculate(selectedDate, prefs)
     }
-    val nextPrayer = remember(now.epochSecond / 15, prefs) {
-        PrayerTimeCalculator.nextPrayer(now, prefs)
+    val formattedTimes = remember(schedule, zoneId) {
+        Prayer.entries.associateWith { prayer ->
+            PrayerTimeCalculator.formatLocalTime(schedule.timeFor(prayer), zoneId)
+        }
     }
-    val streakMetrics = remember(logsByDate, today) {
-        StreakCalculator.calculate(logsByDate, today)
+    val sunriseLabel = remember(schedule, zoneId) {
+        PrayerTimeCalculator.formatLocalTime(schedule.sunrise, zoneId)
     }
-    val activeLog = logsByDate[selectedDateKey] ?: PrayerLog.emptyFor(prefs.userId, selectedDateKey)
-    val completedCount = PrayerLog.computeCompletedCount(activeLog.statuses)
+    val nextTimeLabel = remember(nextPrayer, zoneId) {
+        PrayerTimeCalculator.formatLocalTime(nextPrayer.triggerAt, zoneId)
+    }
+    val weekDates = remember(today) { (-3..3).map { today.plusDays(it.toLong()) } }
+    val weekDayCounts = remember(weekDates, logsByDate) {
+        weekDates.associateWith { day ->
+            val dayKey = StreakCalculator.formatDateKey(day)
+            logsByDate[dayKey]?.let { PrayerLog.computeCompletedCount(it.statuses) } ?: 0
+        }
+    }
+
+    val activeLog = remember(logsByDate, selectedDateKey, prefs.userId) {
+        logsByDate[selectedDateKey] ?: PrayerLog.emptyFor(prefs.userId, selectedDateKey)
+    }
+    val completedCount = remember(activeLog.statuses) {
+        PrayerLog.computeCompletedCount(activeLog.statuses)
+    }
 
     val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault()) }
 
@@ -143,7 +151,7 @@ fun TodayScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Editorial Greeting & Hijri Header
-            item {
+            item(key = "header", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -180,7 +188,7 @@ fun TodayScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "${streakMetrics.currentStreak}d",
+                                text = "${currentStreak}d",
                                 style = TabularNumeralStyle.copy(
                                     fontSize = MaterialTheme.typography.labelLarge.fontSize,
                                     fontWeight = FontWeight.Bold
@@ -193,23 +201,23 @@ fun TodayScreen(
             }
 
             // Hero Next Prayer Emerald Card
-            item {
+            item(key = "hero_card", contentType = "hero") {
                 HeroPrayerCard(
                     nextPrayer = nextPrayer.prayer,
-                    nextTimeLabel = PrayerTimeCalculator.formatLocalTime(nextPrayer.triggerAt, zoneId),
-                    countdownLabel = PrayerTimeCalculator.formatCountdown(now, nextPrayer.triggerAt),
+                    nextTimeLabel = nextTimeLabel,
+                    nextTriggerAt = nextPrayer.triggerAt,
                     isTomorrow = nextPrayer.isTomorrow,
                     cityLabel = prefs.cityLabel,
                     locationMode = prefs.locationMode,
                     methodLabel = prefs.calculationMethod.shortLabel,
-                    sunriseLabel = PrayerTimeCalculator.formatLocalTime(schedule.sunrise, zoneId),
+                    sunriseLabel = sunriseLabel,
                     completedCount = completedCount,
                     onLocationClick = onOpenSettings
                 )
             }
 
             if (errorMessage != null) {
-                item {
+                item(key = "error_banner", contentType = "error") {
                     Surface(
                         color = MihrabTheme.colors.missedBg,
                         shape = RoundedCornerShape(14.dp),
@@ -226,8 +234,7 @@ fun TodayScreen(
             }
 
             // 7-Day Date Strip (always centered on today)
-            item {
-                val weekDates = remember(today) { (-3..3).map { today.plusDays(it.toLong()) } }
+            item(key = "date_strip", contentType = "date_strip") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -236,13 +243,10 @@ fun TodayScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     weekDates.forEach { day ->
-                        val isSelected = day == selectedDate
-                        val dayKey = StreakCalculator.formatDateKey(day)
-                        val dayDone = logsByDate[dayKey]?.let { PrayerLog.computeCompletedCount(it.statuses) } ?: 0
                         DayChip(
                             date = day,
-                            completedCount = dayDone,
-                            isSelected = isSelected,
+                            completedCount = weekDayCounts[day] ?: 0,
+                            isSelected = day == selectedDate,
                             isToday = day == today,
                             isFuture = day.isAfter(today),
                             onClick = { selectedDate = day },
@@ -253,7 +257,7 @@ fun TodayScreen(
             }
 
             // Section Header
-            item {
+            item(key = "section_header", contentType = "section_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -283,11 +287,11 @@ fun TodayScreen(
             }
 
             // 5 Daily Prayer Rows
-            items(Prayer.entries, key = { it.key }) { prayer ->
+            items(Prayer.entries, key = { it.key }, contentType = { "prayer_card" }) { prayer ->
                 val status = activeLog.statusOf(prayer)
                 val isJamaah = activeLog.isJamaah(prayer)
                 val isNext = selectedDate == today && nextPrayer.prayer == prayer && !nextPrayer.isTomorrow
-                val timeLabel = PrayerTimeCalculator.formatLocalTime(schedule.timeFor(prayer), zoneId)
+                val timeLabel = formattedTimes[prayer].orEmpty()
                 PrayerLogCard(
                     prayer = prayer,
                     timeLabel = timeLabel,
@@ -304,7 +308,7 @@ fun TodayScreen(
                 )
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }
@@ -313,7 +317,7 @@ fun TodayScreen(
 private fun HeroPrayerCard(
     nextPrayer: Prayer,
     nextTimeLabel: String,
-    countdownLabel: String,
+    nextTriggerAt: Instant,
     isTomorrow: Boolean,
     cityLabel: String,
     locationMode: LocationMode,
@@ -322,11 +326,6 @@ private fun HeroPrayerCard(
     completedCount: Int,
     onLocationClick: () -> Unit
 ) {
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_hero_pattern)
-    } else {
-        null
-    }
     val progress by animateFloatAsState(
         targetValue = (completedCount / 5f).coerceIn(0f, 1f),
         animationSpec = spring(),
@@ -338,7 +337,6 @@ private fun HeroPrayerCard(
     Surface(
         shape = RoundedCornerShape(28.dp),
         border = BorderStroke(1.dp, goldColor.copy(alpha = 0.35f)),
-        shadowElevation = 4.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
@@ -350,11 +348,9 @@ private fun HeroPrayerCard(
                     )
                 )
         ) {
-            AsyncImage(
-                model = R.drawable.img_hero_pattern,
+            Image(
+                painter = painterResource(R.drawable.img_hero_pattern),
                 contentDescription = null,
-                placeholder = previewPainter,
-                error = previewPainter,
                 contentScale = ContentScale.Crop,
                 alpha = 0.42f,
                 modifier = Modifier.matchParentSize()
@@ -443,11 +439,8 @@ private fun HeroPrayerCard(
                                 ),
                                 color = MihrabTheme.colors.heroOnText
                             )
-                            Text(
-                                text = "•  in $countdownLabel",
-                                style = TabularNumeralStyle.copy(
-                                    fontSize = MaterialTheme.typography.bodyMedium.fontSize
-                                ),
+                            PrayerCountdownText(
+                                targetInstant = nextTriggerAt,
                                 color = MihrabTheme.colors.heroMuted
                             )
                         }
@@ -496,6 +489,29 @@ private fun HeroPrayerCard(
 }
 
 @Composable
+private fun PrayerCountdownText(
+    targetInstant: Instant,
+    color: Color
+) {
+    var display by remember(targetInstant) {
+        mutableStateOf(PrayerTimeCalculator.formatCountdown(Instant.now(), targetInstant))
+    }
+    LaunchedEffect(targetInstant) {
+        while (true) {
+            delay(30_000L)
+            display = PrayerTimeCalculator.formatCountdown(Instant.now(), targetInstant)
+        }
+    }
+    Text(
+        text = "•  in $display",
+        style = TabularNumeralStyle.copy(
+            fontSize = MaterialTheme.typography.bodyMedium.fontSize
+        ),
+        color = color
+    )
+}
+
+@Composable
 private fun DayChip(
     date: LocalDate,
     completedCount: Int,
@@ -505,23 +521,17 @@ private fun DayChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> MaterialTheme.colorScheme.primary
-            isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            else -> MaterialTheme.colorScheme.surface
-        },
-        label = "day_chip_bg"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> MaterialTheme.colorScheme.onPrimary
-            isToday -> MaterialTheme.colorScheme.onPrimaryContainer
-            isFuture -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-            else -> MaterialTheme.colorScheme.onSurface
-        },
-        label = "day_chip_fg"
-    )
+    val bgColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val contentColor = when {
+        isSelected -> MaterialTheme.colorScheme.onPrimary
+        isToday -> MaterialTheme.colorScheme.onPrimaryContainer
+        isFuture -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     val dotColor = when {
         completedCount == 5 -> if (isSelected) MihrabTheme.colors.goldDecorative else MihrabTheme.colors.onTime
         completedCount > 0 -> if (isSelected) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
@@ -530,38 +540,32 @@ private fun DayChip(
     }
 
     val goldGlow = MihrabTheme.colors.goldDecorative
-    val glowPulse = if (isSelected) {
-        val transition = rememberInfiniteTransition(label = "selected_date_glow")
-        val alpha by transition.animateFloat(
-            initialValue = 0.45f,
-            targetValue = 0.92f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "selected_date_glow_alpha"
-        )
-        alpha
-    } else {
-        0f
-    }
-
+    // Cached static layered gold aura — keeps the glowing selected outline
+    // without triggering a 60fps infinite redraw loop while scrolling.
     val glowModifier = if (isSelected) {
-        Modifier.drawBehind {
+        Modifier.drawWithCache {
             val baseRadius = 16.dp.toPx()
-            // Soft outer radiant glow rings
-            listOf(
-                6.dp.toPx() to 0.16f,
-                3.5.dp.toPx() to 0.30f,
-                1.5.dp.toPx() to 0.52f
-            ).forEach { (spread, alphaFactor) ->
-                drawRoundRect(
-                    color = goldGlow.copy(alpha = alphaFactor * glowPulse),
-                    topLeft = Offset(-spread, -spread),
-                    size = Size(size.width + spread * 2f, size.height + spread * 2f),
-                    cornerRadius = CornerRadius(baseRadius + spread, baseRadius + spread),
-                    style = Stroke(width = (spread * 0.9f).coerceAtLeast(1.5.dp.toPx()))
-                )
+            val layers = listOf(
+                Triple(6.dp.toPx(), goldGlow.copy(alpha = 0.16f), Stroke(width = 5.4.dp.toPx())),
+                Triple(3.5.dp.toPx(), goldGlow.copy(alpha = 0.30f), Stroke(width = 3.15.dp.toPx())),
+                Triple(1.5.dp.toPx(), goldGlow.copy(alpha = 0.56f), Stroke(width = 1.6.dp.toPx()))
+            ).map { (spread, color, stroke) ->
+                Triple(
+                    Offset(-spread, -spread),
+                    Size(size.width + spread * 2f, size.height + spread * 2f),
+                    CornerRadius(baseRadius + spread, baseRadius + spread)
+                ) to (color to stroke)
+            }
+            onDrawBehind {
+                for ((rect, style) in layers) {
+                    drawRoundRect(
+                        color = style.first,
+                        topLeft = rect.first,
+                        size = rect.second,
+                        cornerRadius = rect.third,
+                        style = style.second
+                    )
+                }
             }
         }
     } else {
@@ -579,12 +583,11 @@ private fun DayChip(
                 else -> 1.dp
             },
             color = when {
-                isSelected -> goldGlow.copy(alpha = (0.72f + 0.28f * glowPulse).coerceIn(0f, 1f))
+                isSelected -> goldGlow
                 isToday -> MaterialTheme.colorScheme.primary
                 else -> MihrabTheme.colors.cardBorder
             }
         ),
-        shadowElevation = if (isSelected) 6.dp else 0.dp,
         modifier = modifier
             .then(glowModifier)
             .semantics {

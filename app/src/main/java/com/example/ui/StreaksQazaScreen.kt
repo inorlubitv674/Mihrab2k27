@@ -99,7 +99,7 @@ fun StreaksQazaScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "header", contentType = "header") {
                 Column {
                     Text(
                         text = "Consistency & Makeup",
@@ -116,7 +116,7 @@ fun StreaksQazaScreen(
             }
 
             // KPI Summary Row
-            item {
+            item(key = "kpis", contentType = "kpis") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -146,7 +146,20 @@ fun StreaksQazaScreen(
             }
 
             // 28-Day Emerald Heatmap
-            item {
+            item(key = "heatmap", contentType = "heatmap") {
+                val heatmapRows = remember(metrics.heatmapDays) { metrics.heatmapDays.chunked(7) }
+                val primaryColor = MaterialTheme.colorScheme.primary
+                val emptyCellColor = MaterialTheme.colorScheme.surfaceVariant
+                val heatmapPalette = remember(primaryColor, emptyCellColor) {
+                    listOf(
+                        emptyCellColor,
+                        primaryColor.copy(alpha = 0.16f),
+                        primaryColor.copy(alpha = 0.30f),
+                        primaryColor.copy(alpha = 0.50f),
+                        primaryColor.copy(alpha = 0.75f),
+                        primaryColor
+                    )
+                }
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -171,9 +184,8 @@ fun StreaksQazaScreen(
                             )
                         }
                         Spacer(modifier = Modifier.height(12.dp))
-                        val rows = metrics.heatmapDays.chunked(7)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            rows.forEach { week ->
+                            heatmapRows.forEach { week ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -181,6 +193,7 @@ fun StreaksQazaScreen(
                                     week.forEach { day ->
                                         HeatmapCell(
                                             day = day,
+                                            cellColor = heatmapPalette[day.completedCount.coerceIn(0, 5)],
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -220,7 +233,7 @@ fun StreaksQazaScreen(
             }
 
             // Qaza Ledger Header Card
-            item {
+            item(key = "qaza_ledger", contentType = "qaza_ledger") {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -358,7 +371,7 @@ fun StreaksQazaScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 
@@ -449,13 +462,17 @@ private fun MetricCard(
 }
 
 @Composable
-private fun HeatmapCell(day: HeatmapDay, modifier: Modifier = Modifier) {
+private fun HeatmapCell(
+    day: HeatmapDay,
+    cellColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(8.dp))
-            .background(heatmapColor(day.completedCount))
+            .background(cellColor)
     ) {
         Text(
             text = day.date.dayOfMonth.toString(),

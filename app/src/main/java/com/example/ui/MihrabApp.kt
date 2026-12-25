@@ -1,6 +1,5 @@
 package com.example.ui
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -97,11 +96,22 @@ fun MihrabApp(currentUserId: String) {
     val tasbihUi by viewModel.tasbihState.collectAsStateWithLifecycle()
     val isFetchingGps by viewModel.isFetchingGps.collectAsStateWithLifecycle()
     val plannerState by viewModel.plannerState.collectAsStateWithLifecycle()
+    val streakMetrics by viewModel.streakMetrics.collectAsStateWithLifecycle()
 
-    val prefs = (prefsUi as? UiState.Success)?.data ?: UserPreferences(userId = currentUserId)
-    val logs: Map<String, PrayerLog> = (logsUi as? UiState.Success)?.data ?: emptyMap()
-    val qazaLedger = (qazaUi as? UiState.Success)?.data ?: QazaLedger(userId = currentUserId)
-    val tasbihState = (tasbihUi as? UiState.Success)?.data ?: TasbihState(userId = currentUserId)
+    // Memoized so fallback instances stay stable across recompositions and
+    // downstream remember(prefs)/remember(logs) keys don't invalidate needlessly.
+    val prefs = remember(prefsUi, currentUserId) {
+        (prefsUi as? UiState.Success)?.data ?: UserPreferences(userId = currentUserId)
+    }
+    val logs: Map<String, PrayerLog> = remember(logsUi) {
+        (logsUi as? UiState.Success)?.data ?: emptyMap()
+    }
+    val qazaLedger = remember(qazaUi, currentUserId) {
+        (qazaUi as? UiState.Success)?.data ?: QazaLedger(userId = currentUserId)
+    }
+    val tasbihState = remember(tasbihUi, currentUserId) {
+        (tasbihUi as? UiState.Success)?.data ?: TasbihState(userId = currentUserId)
+    }
     val isLoading = prefsUi is UiState.Loading || logsUi is UiState.Loading
     val errorMsg = (prefsUi as? UiState.Error)?.message ?: (logsUi as? UiState.Error)?.message
 
@@ -186,8 +196,10 @@ fun MihrabApp(currentUserId: String) {
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
-                    Crossfade(targetState = selectedTab, label = "tab_crossfade") { tab ->
-                        when (tab) {
+                    // No Crossfade: it kept the outgoing AND incoming screen composed for
+                    // ~300ms, doubling work on every tab tap. A direct swap is instant.
+                    run {
+                        when (selectedTab) {
                             MihrabDestination.TODAY -> TodayScreen(
                                 prefs = prefs,
                                 logsByDate = logs,
@@ -200,6 +212,7 @@ fun MihrabApp(currentUserId: String) {
                             )
                             MihrabDestination.STREAKS -> StreaksQazaScreen(
                                 prefs = prefs,
+                                metrics = streakMetrics,
                                 logsByDate = logs,
                                 qazaLedger = qazaLedger,
                                 plannerState = plannerState,

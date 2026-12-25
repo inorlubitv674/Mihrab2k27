@@ -97,11 +97,14 @@ fun TodayScreen(
     onOpenSettings: () -> Unit
 ) {
     val zoneId = remember(prefs.timezoneId) { PrayerTimeCalculator.resolveZoneId(prefs.timezoneId) }
+    // The countdown only needs minute-level precision, so tick every 15s
+    // instead of every second. The old 1s ticker recomposed the whole
+    // LazyColumn 60x/minute and competed with taps on the main thread.
     var now by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
         while (true) {
+            delay(15_000L)
             now = Instant.now()
-            delay(1_000L)
         }
     }
 
@@ -727,20 +730,24 @@ private fun StatusActionPill(
         targetValue = if (selected) selectedFg else MaterialTheme.colorScheme.onSurfaceVariant,
         label = "pill_fg"
     )
-    Box(
-        contentAlignment = Alignment.Center,
+    // Surface gives an immediate ripple (press feedback in the same frame as the
+    // touch) and proper button semantics, instead of a bare clickable Box that
+    // looked dead until the server round-trip finished.
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        contentColor = fg,
         modifier = modifier
-            .minimumInteractiveComponentSize()
             .height(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = fg
-        )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = fg
+            )
+        }
     }
 }

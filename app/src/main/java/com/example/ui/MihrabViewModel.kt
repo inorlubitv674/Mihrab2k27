@@ -22,11 +22,14 @@ import com.example.data.UserPreferences
 import com.example.domain.CountryDefaults
 import com.example.domain.PrayerTimeCalculator
 import com.example.domain.StreakCalculator
+import com.example.domain.StreakMetrics
 import com.example.platform.LocationHelper
 import com.example.reminders.PrayerReminderScheduler
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -35,8 +38,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -58,7 +63,10 @@ class MihrabViewModel(
     private val appContext: Context
 ) : ViewModel() {
 
-    private fun <T> observeAsUiState(flow: kotlinx.coroutines.flow.Flow<T>, fallbackMsg: String): StateFlow<UiState<T>> =
+    private fun <T> observeAsUiState(
+        flow: kotlinx.coroutines.flow.Flow<T>,
+        fallbackMsg: String
+    ): StateFlow<UiState<T>> =
         flow
             .map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
@@ -76,17 +84,70 @@ class MihrabViewModel(
             )
 
     val preferencesState: StateFlow<UiState<UserPreferences>> = observeAsUiState(
-        repository.observePreferences().onEach { prefs ->
-            // Keep local reminder alarms synced to latest cloud preferences
-            PrayerReminderScheduler.scheduleAll(appContext, prefs)
-        },
+        repository.observePreferences(),
         "Failed to load preferences."
     )
 
-    val prayerLogsState: StateFlow<UiState<Map<String, PrayerLog>>> = observeAsUiState(
-        repository.observePrayerLogs(),
-        "Failed to load prayer logs."
-    )
+    /**
+     * Optimistic overlay for prayer logs. The repository listener is the source
+     * of truth, but every tap writes a *local* optimistic entry here so the UI
+     * updates in the same frame (no waiting on a server round-trip). When the
+     * server snapshot converges to the same statuses/jamaah, the overlay entry
+     * is dropped automatically in [mergeLogs], so there is never a flicker and
+     * later server-side edits (e.g. another device) are never masked.
+     */
+    private val _optimisticLogs = MutableStateFlow(emptyMap<String, PrayerLog>())
+
+    val prayerLogsState: StateFlow<UiState<Map<String, PrayerLog>>> =
+        combine(repository.observePrayerLogs(), _optimisticLogs) { base, overlay ->
+            mergeLogs(base, overlay)
+        }
+            // Merge + downstream work runs on Default, never on the main thread.
+            .flowOn(Dispatchers.Default)
+            .map<Map<String, PrayerLog>, UiState<Map<String, PrayerLog>>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                emit(UiState.Error(root.message ?: "Failed to load prayer logs."))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                initialValue = UiState.Loading
+            )
+
+    /** Minute ticker so streak/“today” stay correct across midnight without a per-frame clock. */
+    private val minuteTick = kotlinx.coroutines.flow.flow {
+        while (true) {
+            emit(Unit)
+            delay(60_000L)
+        }
+    }
+
+    /**
+     * Streak + heatmap metrics computed off the main thread and cached. Previously
+     * every visit to the Streaks tab re-ran this on the main thread during composition.
+     */
+    val streakMetrics: StateFlow<StreakMetrics> = combine(
+        preferencesState,
+        prayerLogsState,
+        minuteTick
+    ) { prefsUi, logsUi, _ ->
+        val prefs = (prefsUi as? UiState.Success)?.data
+        val logs = (logsUi as? UiState.Success)?.data ?: emptyMap()
+        val zone = PrayerTimeCalculator.resolveZoneId(prefs?.timezoneId ?: "Asia/Riyadh")
+        StreakCalculator.calculate(logs, LocalDate.now(zone))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = StreakCalculator.calculate(emptyMap(), LocalDate.now())
+        )
 
     val qazaLedgerState: StateFlow<UiState<QazaLedger>> = observeAsUiState(
         repository.observeQazaLedger(),
@@ -109,6 +170,76 @@ class MihrabViewModel(
 
     private var plannerJob: Job? = null
 
+    init {
+        // Reminder rescheduling is moved off the main thread and debounced so a
+        // single preference tweak (or rapid successive ones) never blocks UI
+        // work, and only scheduling-relevant fields trigger a recompute.
+        observeAndScheduleReminders()
+    }
+
+    private fun observeAndScheduleReminders() {
+        viewModelScope.launch(Dispatchers.IO) {
+            var lastSignature: String? = null
+            preferencesState
+                .mapNotNull { (it as? UiState.Success)?.data }
+                .collect { prefs ->
+                    val sig = reminderSignature(prefs)
+                    if (sig == lastSignature) return@collect
+                    delay(400) // coalesce rapid bursts (e.g. onboarding)
+                    val newest = (preferencesState.value as? UiState.Success)?.data ?: return@collect
+                    if (reminderSignature(newest) == sig) {
+                        lastSignature = sig
+                        runCatching { PrayerReminderScheduler.scheduleAll(appContext, newest) }
+                    }
+                }
+        }
+    }
+
+    private fun reminderSignature(p: UserPreferences): String = buildString {
+        append(p.timezoneId).append('|')
+        append("%.4f".format(p.latitude)).append('|').append("%.4f".format(p.longitude)).append('|')
+        append(p.calculationMethod.name).append('|').append(p.madhab.name).append('|')
+        append(p.highLatitudeRule.name).append('|')
+        append(p.remindersEnabled).append('|')
+        append(p.hijriOffsetDays).append('|')
+        append(p.leadTimeMinutes).append('|')
+        Prayer.entries.forEach { append(if (p.isReminderOn(it)) '1' else '0') }
+    }
+
+    private fun mergeLogs(
+        base: Map<String, PrayerLog>,
+        overlay: Map<String, PrayerLog>
+    ): Map<String, PrayerLog> {
+        if (overlay.isEmpty()) return base
+        val out = base.toMutableMap()
+        for ((key, optimistic) in overlay) {
+            val server = base[key]
+            // Server has caught up to the optimistic value (ignore sync-only
+            // timestamps) -> drop the overlay so later server edits win.
+            if (server != null &&
+                server.statuses == optimistic.statuses &&
+                server.jamaahFlags == optimistic.jamaahFlags &&
+                server.completedCount == optimistic.completedCount
+            ) {
+                continue
+            }
+            out[key] = optimistic
+        }
+        return out
+    }
+
+    private fun optimisticUpdate(dateKey: String, mutate: PrayerLog.() -> PrayerLog) {
+        val current = _optimisticLogs.value[dateKey]
+            ?: currentLogs()[dateKey]
+            ?: PrayerLog(userId = userId, dateKey = dateKey)
+        _optimisticLogs.value = _optimisticLogs.value + (dateKey to current.mutate())
+    }
+
+    /** Removes the optimistic overlay for [dateKey] (on success: listener already has it; on failure: revert). */
+    private fun rollbackOptimistic(dateKey: String) {
+        _optimisticLogs.value = _optimisticLogs.value - dateKey
+    }
+
     fun currentPreferences(): UserPreferences =
         (preferencesState.value as? UiState.Success)?.data ?: UserPreferences(userId = userId)
 
@@ -121,14 +252,34 @@ class MihrabViewModel(
     fun setPrayerStatus(dateKey: String, prayer: Prayer, newStatus: PrayerStatus) {
         val prefs = currentPreferences()
         val prevStatus = currentLogs()[dateKey]?.statusOf(prayer) ?: PrayerStatus.UNLOGGED
+
+        // Optimistic: reflect the tap immediately, before any network call.
+        optimisticUpdate(dateKey) {
+            val newStatuses = statuses.toMutableMap().apply { put(prayer, newStatus) }
+            copy(
+                statuses = newStatuses,
+                completedCount = PrayerLog.computeCompletedCount(newStatuses),
+                jamaahFlags = if (!newStatus.countsAsDone) {
+                    jamaahFlags.toMutableMap().apply { put(prayer, false) }
+                } else {
+                    jamaahFlags
+                }
+            )
+        }
+
         viewModelScope.launch {
             val result = repository.setPrayerStatus(
                 dateKey = dateKey,
                 prayer = prayer,
                 newStatus = newStatus,
-                autoTrackQaza = prefs.autoTrackQaza
+                autoTrackQaza = prefs.autoTrackQaza,
+                previousStatus = prevStatus
             )
             result.onSuccess { qazaDelta ->
+                // Firestore already applied this write to its local cache, so the
+                // listener reflects it. Drop the overlay so later server-side
+                // changes (other device) are never masked by a stale entry.
+                rollbackOptimistic(dateKey)
                 if (qazaDelta > 0 && prefs.autoTrackQaza) {
                     _feedback.emit(
                         FeedbackEvent.PrayerMissedWithAutoQaza(
@@ -139,6 +290,7 @@ class MihrabViewModel(
                     )
                 }
             }.onFailure { err ->
+                rollbackOptimistic(dateKey)
                 _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not save prayer status."))
             }
         }
@@ -149,11 +301,34 @@ class MihrabViewModel(
     }
 
     fun toggleJamaah(dateKey: String, prayer: Prayer, isJamaah: Boolean) {
+        val prevStatus = currentLogs()[dateKey]?.statusOf(prayer) ?: PrayerStatus.UNLOGGED
+
+        optimisticUpdate(dateKey) {
+            val newJamaah = jamaahFlags.toMutableMap().apply { put(prayer, isJamaah) }
+            val newStatuses = if (isJamaah && !prevStatus.countsAsDone) {
+                statuses.toMutableMap().apply { put(prayer, PrayerStatus.ON_TIME) }
+            } else {
+                statuses
+            }
+            copy(
+                jamaahFlags = newJamaah,
+                statuses = newStatuses,
+                completedCount = PrayerLog.computeCompletedCount(newStatuses)
+            )
+        }
+
         viewModelScope.launch {
-            repository.toggleJamaah(dateKey, prayer, isJamaah)
-                .onFailure { err ->
-                    _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not update Jama'ah status."))
-                }
+            repository.toggleJamaah(
+                dateKey = dateKey,
+                prayer = prayer,
+                isJamaah = isJamaah,
+                previousStatus = prevStatus
+            ).onSuccess {
+                rollbackOptimistic(dateKey)
+            }.onFailure { err ->
+                rollbackOptimistic(dateKey)
+                _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not update Jama'ah status."))
+            }
         }
     }
 
@@ -263,9 +438,6 @@ class MihrabViewModel(
     private fun savePreferences(prefs: UserPreferences) {
         viewModelScope.launch {
             repository.savePreferences(prefs)
-                .onSuccess {
-                    PrayerReminderScheduler.scheduleAll(appContext, prefs)
-                }
                 .onFailure { err ->
                     _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not save settings."))
                 }
@@ -273,11 +445,19 @@ class MihrabViewModel(
     }
 
     fun adjustQaza(prayer: Prayer, delta: Int, countAsMadeUp: Boolean) {
+        val ledger = currentLedger()
+        val currentCount = ledger.countFor(prayer)
+        val totalMadeUp = ledger.totalMadeUp
         viewModelScope.launch {
-            repository.adjustQaza(prayer, delta, countAsMadeUp)
-                .onFailure { err ->
-                    _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not update Qaza ledger."))
-                }
+            repository.adjustQaza(
+                prayer = prayer,
+                delta = delta,
+                countAsMadeUp = countAsMadeUp,
+                currentCount = currentCount,
+                currentTotalMadeUp = totalMadeUp
+            ).onFailure { err ->
+                _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not update Qaza ledger."))
+            }
         }
     }
 
@@ -294,8 +474,11 @@ class MihrabViewModel(
     }
 
     fun incrementTasbih() {
+        val state = (tasbihState.value as? UiState.Success)?.data
+        val target = state?.targetCount ?: 33
+        val current = state?.currentCount ?: 0
         viewModelScope.launch {
-            repository.incrementTasbih()
+            repository.incrementTasbih(targetCount = target, currentCount = current)
                 .onSuccess { completedRound ->
                     if (completedRound) _feedback.emit(FeedbackEvent.TasbihRoundComplete)
                 }
@@ -324,8 +507,9 @@ class MihrabViewModel(
     }
 
     fun addCustomTasbihPreset(label: String, arabic: String, target: Int) {
+        val presets = (tasbihState.value as? UiState.Success)?.data?.customPresets ?: emptyList()
         viewModelScope.launch {
-            repository.addCustomTasbihPreset(label, arabic, target)
+            repository.addCustomTasbihPreset(label, arabic, target, presets)
                 .onSuccess {
                     _feedback.emit(FeedbackEvent.Message("Custom dhikr saved."))
                 }

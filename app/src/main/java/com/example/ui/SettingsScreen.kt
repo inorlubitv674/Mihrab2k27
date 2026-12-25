@@ -1,13 +1,17 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,12 +33,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,10 +60,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +86,7 @@ import com.example.data.HighLatRule
 import com.example.data.Prayer
 import com.example.data.UserPreferences
 import com.example.domain.CountryDefaults
+import com.example.reminders.LocalPreferencesCache
 import com.example.reminders.PrayerReminderScheduler
 import com.example.ui.theme.MihrabTheme
 import com.example.ui.theme.TabularNumeralStyle
@@ -95,6 +108,7 @@ fun SettingsScreen(
     onUpdateHijriOffset: (Int) -> Unit,
     onToggleReminders: (Boolean) -> Unit,
     onSelectLeadTime: (Int) -> Unit,
+    onOpenTour: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -113,6 +127,49 @@ fun SettingsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) onToggleReminders(true)
+    }
+
+    var ringtoneRefreshKey by remember { mutableIntStateOf(0) }
+    var activePreview by remember { mutableStateOf<Ringtone?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { activePreview?.stop() }
+            activePreview = null
+        }
+    }
+
+    LaunchedEffect(activePreview) {
+        val rt = activePreview ?: return@LaunchedEffect
+        while (runCatching { rt.isPlaying }.getOrDefault(false)) {
+            delay(250L)
+        }
+        if (activePreview === rt) activePreview = null
+    }
+
+    val ringtoneSetting = remember(ringtoneRefreshKey) {
+        LocalPreferencesCache.loadRingtone(context)
+    }
+    val ringtoneDisplayName = remember(ringtoneRefreshKey) {
+        PrayerReminderScheduler.resolveRingtoneDisplayName(context)
+    }
+
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            runCatching { activePreview?.stop() }
+            activePreview = null
+            val pickedUri = result.data?.let { data ->
+                IntentCompat.getParcelableExtra(
+                    data,
+                    RingtoneManager.EXTRA_RINGTONE_PICKED_URI,
+                    Uri::class.java
+                )
+            }
+            PrayerReminderScheduler.updateNotificationRingtone(context, pickedUri)
+            ringtoneRefreshKey++
+        }
     }
 
     val hasExactAlarm = remember(prefs.remindersEnabled) {
@@ -406,6 +463,135 @@ fun SettingsScreen(
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = MihrabTheme.colors.cardBorder)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text("Notification sound", style = MaterialTheme.typography.labelLarge)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MihrabTheme.colors.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = ringtoneDisplayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = when {
+                                            ringtoneSetting.isSilent -> "Notifications vibrate silently"
+                                            ringtoneSetting.customized -> "Custom prayer alert tone"
+                                            else -> "System default notification tone"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (!ringtoneSetting.isSilent) {
+                                val isPlaying = activePreview?.isPlaying == true
+                                IconButton(
+                                    onClick = {
+                                        if (isPlaying) {
+                                            runCatching { activePreview?.stop() }
+                                            activePreview = null
+                                        } else {
+                                            runCatching { activePreview?.stop() }
+                                            val uri = PrayerReminderScheduler.resolveSoundUri(context)
+                                            if (uri != null) {
+                                                val rt = runCatching {
+                                                    RingtoneManager.getRingtone(context, uri)
+                                                }.getOrNull()
+                                                if (rt != null) {
+                                                    runCatching { rt.play() }
+                                                    activePreview = rt
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("ringtone_preview_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isPlaying) "Stop preview" else "Preview sound",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val currentUri = PrayerReminderScheduler.resolveSoundUri(context)
+                                val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Prayer notification sound")
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                    putExtra(
+                                        RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI,
+                                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                                    )
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, currentUri)
+                                }
+                                ringtonePickerLauncher.launch(pickerIntent)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("choose_ringtone_button")
+                        ) {
+                            Icon(Icons.Outlined.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("Choose Sound")
+                        }
+                        if (ringtoneSetting.customized) {
+                            TextButton(
+                                onClick = {
+                                    runCatching { activePreview?.stop() }
+                                    activePreview = null
+                                    PrayerReminderScheduler.resetNotificationRingtoneToDefault(context)
+                                    ringtoneRefreshKey++
+                                },
+                                modifier = Modifier.testTag("reset_ringtone_button")
+                            ) {
+                                Text("Default")
+                            }
+                        }
+                    }
+
                     if (prefs.remindersEnabled && !hasExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Surface(
@@ -431,6 +617,33 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // App Tour & Guide Card
+            item {
+                SettingsCard(title = "App Tour & Guide", icon = Icons.AutoMirrored.Outlined.MenuBook) {
+                    Text(
+                        text = "Revisit the step-by-step walkthrough covering daily prayer logging, streaks, Qaza, Qibla, Tasbih, alert tones, and home screen widgets.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenTour,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("replay_tour_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("Open App Tour & Guide")
                     }
                 }
             }

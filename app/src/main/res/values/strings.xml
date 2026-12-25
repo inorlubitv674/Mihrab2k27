@@ -11,4 +11,9 @@
     <string name="cd_auth_arch">Illuminated emerald and ivory mihrab arch</string>
     <string name="cd_qibla_dial">Qibla compass dial pointing toward Makkah</string>
     <string name="cd_tasbih_button">Tap to increment Tasbih counter</string>
+    <string name="widget_next_prayer_label">Mihrab Next Prayer</string>
+    <string name="widget_next_prayer_desc">Shows the next daily prayer, countdown, Hijri date, and completion progress.</string>
+    <string name="widget_schedule_label">Mihrab Daily Times</string>
+    <string name="widget_schedule_desc">Displays all five daily prayer times with next-prayer highlight and logged status.</string>
+    <string name="widget_refresh_cd">Refresh prayer times</string>
 </resources>

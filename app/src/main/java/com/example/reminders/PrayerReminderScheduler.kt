@@ -6,29 +6,105 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import com.example.data.Prayer
 import com.example.data.UserPreferences
 import com.example.domain.PrayerTimeCalculator
+import com.example.widget.MihrabWidgetUpdater
 import java.time.Instant
 
 object PrayerReminderScheduler {
     const val CHANNEL_ID = "mihrab_prayer_reminders"
+    private const val CHANNEL_PREFIX = "mihrab_prayer_reminders"
     const val EXTRA_PRAYER_KEY = "extra_prayer_key"
     const val EXTRA_LEAD_MINUTES = "extra_lead_minutes"
     const val EXTRA_FORMATTED_TIME = "extra_formatted_time"
 
+    fun activeChannelId(context: Context): String {
+        val version = LocalPreferencesCache.getChannelVersion(context)
+        return if (version <= 0) CHANNEL_ID else "${CHANNEL_PREFIX}_v$version"
+    }
+
+    /** Returns `null` when Silent, else the chosen URI or the system default notification sound. */
+    fun resolveSoundUri(context: Context): Uri? {
+        val setting = LocalPreferencesCache.loadRingtone(context)
+        return when {
+            setting.isSilent -> null
+            !setting.uriString.isNullOrBlank() -> runCatching { Uri.parse(setting.uriString) }
+                .getOrElse { RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) }
+            else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        }
+    }
+
+    fun resolveRingtoneDisplayName(context: Context): String {
+        val setting = LocalPreferencesCache.loadRingtone(context)
+        if (setting.isSilent) return "Silent"
+        if (!setting.title.isNullOrBlank()) return setting.title
+        val uri = resolveSoundUri(context) ?: return "Default notification sound"
+        val resolved = runCatching {
+            RingtoneManager.getRingtone(context, uri)?.getTitle(context)
+        }.getOrNull()
+        return resolved?.takeIf { it.isNotBlank() } ?: "Default notification sound"
+    }
+
+    /**
+     * Persists a new notification sound and rotates the Android 8+ NotificationChannel
+     * ID (since channel sounds are immutable once created).
+     */
+    fun updateNotificationRingtone(context: Context, pickedUri: Uri?) {
+        val appContext = context.applicationContext
+        val uriString: String?
+        val title: String?
+        if (pickedUri == null) {
+            uriString = LocalPreferencesCache.RINGTONE_SILENT_URI
+            title = "Silent"
+        } else {
+            uriString = pickedUri.toString()
+            title = runCatching {
+                RingtoneManager.getRingtone(appContext, pickedUri)?.getTitle(appContext)
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Custom tone"
+        }
+        LocalPreferencesCache.saveRingtone(appContext, uriString, title)
+        ensureNotificationChannel(appContext)
+    }
+
+    fun resetNotificationRingtoneToDefault(context: Context) {
+        val appContext = context.applicationContext
+        LocalPreferencesCache.saveRingtone(appContext, uriString = null, title = null)
+        ensureNotificationChannel(appContext)
+    }
+
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            val activeId = activeChannelId(context)
+
+            // Clean up superseded reminder channels so system settings stay uncluttered.
+            manager.notificationChannels
+                .filter { it.id.startsWith(CHANNEL_PREFIX) && it.id != activeId }
+                .forEach { old -> manager.deleteNotificationChannel(old.id) }
+
+            if (manager.getNotificationChannel(activeId) == null) {
+                val soundUri = resolveSoundUri(context)
                 val channel = NotificationChannel(
-                    CHANNEL_ID,
+                    activeId,
                     "Prayer Reminders",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     description = "Alerts before or at daily Namaz times"
                     enableVibration(true)
+                    if (soundUri != null) {
+                        val attrs = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        setSound(soundUri, attrs)
+                    } else {
+                        setSound(null, null)
+                    }
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -52,6 +128,7 @@ object PrayerReminderScheduler {
         val appContext = context.applicationContext
         LocalPreferencesCache.save(appContext, prefs)
         ensureNotificationChannel(appContext)
+        runCatching { MihrabWidgetUpdater.updateAll(appContext) }
 
         val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
         val zoneId = PrayerTimeCalculator.resolveZoneId(prefs.timezoneId)

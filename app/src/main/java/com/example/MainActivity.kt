@@ -11,7 +11,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.example.auth.configureAppCheck
+import com.example.reminders.LocalPreferencesCache
+import com.example.ui.AppTourScreen
 import com.example.ui.AuthScreen
 import com.example.ui.MihrabApp
 import com.example.ui.theme.MihrabAppTheme
@@ -37,6 +40,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun MihrabRoot() {
+    val context = LocalContext.current
+    var tourCompleted by remember { mutableStateOf(LocalPreferencesCache.hasCompletedTour(context)) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -47,6 +52,17 @@ private fun MihrabRoot() {
         onDispose {
             Firebase.auth.removeAuthStateListener(listener)
         }
+    }
+
+    if (!tourCompleted) {
+        AppTourScreen(
+            isReplay = false,
+            onFinish = {
+                LocalPreferencesCache.setTourCompleted(context, true)
+                tourCompleted = true
+            }
+        )
+        return
     }
 
     val user = currentUser

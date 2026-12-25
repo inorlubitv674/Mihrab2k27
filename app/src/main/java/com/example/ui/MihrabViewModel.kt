@@ -24,7 +24,9 @@ import com.example.domain.PrayerTimeCalculator
 import com.example.domain.StreakCalculator
 import com.example.domain.StreakMetrics
 import com.example.platform.LocationHelper
+import com.example.reminders.LocalPreferencesCache
 import com.example.reminders.PrayerReminderScheduler
+import com.example.widget.MihrabWidgetUpdater
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
@@ -175,6 +178,24 @@ class MihrabViewModel(
         // single preference tweak (or rapid successive ones) never blocks UI
         // work, and only scheduling-relevant fields trigger a recompute.
         observeAndScheduleReminders()
+        observeAndSyncWidgets()
+    }
+
+    private fun observeAndSyncWidgets() {
+        viewModelScope.launch(Dispatchers.IO) {
+            combine(
+                preferencesState.mapNotNull { (it as? UiState.Success)?.data },
+                prayerLogsState.mapNotNull { (it as? UiState.Success)?.data }
+            ) { prefs, logs ->
+                prefs to logs
+            }.collect { (prefs, logs) ->
+                val zoneId = PrayerTimeCalculator.resolveZoneId(prefs.timezoneId)
+                val todayKey = StreakCalculator.formatDateKey(LocalDate.now(zoneId))
+                LocalPreferencesCache.save(appContext, prefs)
+                LocalPreferencesCache.saveTodayLog(appContext, todayKey, logs[todayKey])
+                runCatching { MihrabWidgetUpdater.updateAll(appContext) }
+            }
+        }
     }
 
     private fun observeAndScheduleReminders() {
@@ -228,16 +249,27 @@ class MihrabViewModel(
         return out
     }
 
-    private fun optimisticUpdate(dateKey: String, mutate: PrayerLog.() -> PrayerLog) {
-        val current = _optimisticLogs.value[dateKey]
+    private val optimisticSeqByDate = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val optimisticSeqCounter = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun optimisticBaseLog(dateKey: String): PrayerLog =
+        _optimisticLogs.value[dateKey]
             ?: currentLogs()[dateKey]
-            ?: PrayerLog(userId = userId, dateKey = dateKey)
+            ?: PrayerLog.emptyFor(userId, dateKey)
+
+    private fun optimisticUpdate(dateKey: String, mutate: PrayerLog.() -> PrayerLog): Long {
+        val current = optimisticBaseLog(dateKey)
+        val seq = optimisticSeqCounter.incrementAndGet()
+        optimisticSeqByDate[dateKey] = seq
         _optimisticLogs.value = _optimisticLogs.value + (dateKey to current.mutate())
+        return seq
     }
 
-    /** Removes the optimistic overlay for [dateKey] (on success: listener already has it; on failure: revert). */
-    private fun rollbackOptimistic(dateKey: String) {
-        _optimisticLogs.value = _optimisticLogs.value - dateKey
+    /** Removes the optimistic overlay only if no newer tap for [dateKey] is still in flight. */
+    private fun rollbackOptimistic(dateKey: String, seq: Long) {
+        if (optimisticSeqByDate[dateKey] == seq) {
+            _optimisticLogs.value = _optimisticLogs.value - dateKey
+        }
     }
 
     fun currentPreferences(): UserPreferences =
@@ -251,10 +283,12 @@ class MihrabViewModel(
 
     fun setPrayerStatus(dateKey: String, prayer: Prayer, newStatus: PrayerStatus) {
         val prefs = currentPreferences()
-        val prevStatus = currentLogs()[dateKey]?.statusOf(prayer) ?: PrayerStatus.UNLOGGED
+        val baseLog = optimisticBaseLog(dateKey)
+        val prevStatus = baseLog.statusOf(prayer)
+        val displayedLedger = currentLedger()
 
         // Optimistic: reflect the tap immediately, before any network call.
-        optimisticUpdate(dateKey) {
+        val seq = optimisticUpdate(dateKey) {
             val newStatuses = statuses.toMutableMap().apply { put(prayer, newStatus) }
             copy(
                 statuses = newStatuses,
@@ -273,13 +307,12 @@ class MihrabViewModel(
                 prayer = prayer,
                 newStatus = newStatus,
                 autoTrackQaza = prefs.autoTrackQaza,
-                previousStatus = prevStatus
+                previousStatus = prevStatus,
+                displayedLog = baseLog,
+                displayedLedger = displayedLedger
             )
             result.onSuccess { qazaDelta ->
-                // Firestore already applied this write to its local cache, so the
-                // listener reflects it. Drop the overlay so later server-side
-                // changes (other device) are never masked by a stale entry.
-                rollbackOptimistic(dateKey)
+                rollbackOptimistic(dateKey, seq)
                 if (qazaDelta > 0 && prefs.autoTrackQaza) {
                     _feedback.emit(
                         FeedbackEvent.PrayerMissedWithAutoQaza(
@@ -290,7 +323,7 @@ class MihrabViewModel(
                     )
                 }
             }.onFailure { err ->
-                rollbackOptimistic(dateKey)
+                rollbackOptimistic(dateKey, seq)
                 _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not save prayer status."))
             }
         }
@@ -301,9 +334,10 @@ class MihrabViewModel(
     }
 
     fun toggleJamaah(dateKey: String, prayer: Prayer, isJamaah: Boolean) {
-        val prevStatus = currentLogs()[dateKey]?.statusOf(prayer) ?: PrayerStatus.UNLOGGED
+        val baseLog = optimisticBaseLog(dateKey)
+        val prevStatus = baseLog.statusOf(prayer)
 
-        optimisticUpdate(dateKey) {
+        val seq = optimisticUpdate(dateKey) {
             val newJamaah = jamaahFlags.toMutableMap().apply { put(prayer, isJamaah) }
             val newStatuses = if (isJamaah && !prevStatus.countsAsDone) {
                 statuses.toMutableMap().apply { put(prayer, PrayerStatus.ON_TIME) }
@@ -322,11 +356,12 @@ class MihrabViewModel(
                 dateKey = dateKey,
                 prayer = prayer,
                 isJamaah = isJamaah,
-                previousStatus = prevStatus
+                previousStatus = prevStatus,
+                displayedLog = baseLog
             ).onSuccess {
-                rollbackOptimistic(dateKey)
+                rollbackOptimistic(dateKey, seq)
             }.onFailure { err ->
-                rollbackOptimistic(dateKey)
+                rollbackOptimistic(dateKey, seq)
                 _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not update Jama'ah status."))
             }
         }
@@ -454,7 +489,8 @@ class MihrabViewModel(
                 delta = delta,
                 countAsMadeUp = countAsMadeUp,
                 currentCount = currentCount,
-                currentTotalMadeUp = totalMadeUp
+                currentTotalMadeUp = totalMadeUp,
+                displayedLedger = ledger
             ).onFailure { err ->
                 _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not update Qaza ledger."))
             }
@@ -462,8 +498,9 @@ class MihrabViewModel(
     }
 
     fun setQazaBacklog(counts: Map<Prayer, Int>) {
+        val totalMadeUp = currentLedger().totalMadeUp
         viewModelScope.launch {
-            repository.setQazaBacklog(counts)
+            repository.setQazaBacklog(counts, currentTotalMadeUp = totalMadeUp)
                 .onSuccess {
                     _feedback.emit(FeedbackEvent.Message("Qaza backlog updated."))
                 }
@@ -474,11 +511,11 @@ class MihrabViewModel(
     }
 
     fun incrementTasbih() {
-        val state = (tasbihState.value as? UiState.Success)?.data
-        val target = state?.targetCount ?: 33
-        val current = state?.currentCount ?: 0
+        val state = (tasbihState.value as? UiState.Success)?.data ?: TasbihState(userId = userId)
+        val target = state.targetCount
+        val current = state.currentCount
         viewModelScope.launch {
-            repository.incrementTasbih(targetCount = target, currentCount = current)
+            repository.incrementTasbih(targetCount = target, currentCount = current, displayedState = state)
                 .onSuccess { completedRound ->
                     if (completedRound) _feedback.emit(FeedbackEvent.TasbihRoundComplete)
                 }
@@ -489,8 +526,9 @@ class MihrabViewModel(
     }
 
     fun selectTasbihPreset(preset: TasbihPreset) {
+        val state = (tasbihState.value as? UiState.Success)?.data ?: TasbihState(userId = userId)
         viewModelScope.launch {
-            repository.selectTasbihPreset(preset)
+            repository.selectTasbihPreset(preset, displayedState = state)
                 .onFailure { err ->
                     _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not change dhikr preset."))
                 }
@@ -498,8 +536,9 @@ class MihrabViewModel(
     }
 
     fun resetTasbihCount() {
+        val state = (tasbihState.value as? UiState.Success)?.data ?: TasbihState(userId = userId)
         viewModelScope.launch {
-            repository.resetTasbihCount()
+            repository.resetTasbihCount(displayedState = state)
                 .onFailure { err ->
                     _feedback.emit(FeedbackEvent.Message(err.localizedMessage ?: "Could not reset Tasbih."))
                 }
@@ -507,9 +546,9 @@ class MihrabViewModel(
     }
 
     fun addCustomTasbihPreset(label: String, arabic: String, target: Int) {
-        val presets = (tasbihState.value as? UiState.Success)?.data?.customPresets ?: emptyList()
+        val state = (tasbihState.value as? UiState.Success)?.data ?: TasbihState(userId = userId)
         viewModelScope.launch {
-            repository.addCustomTasbihPreset(label, arabic, target, presets)
+            repository.addCustomTasbihPreset(label, arabic, target, state.customPresets, displayedState = state)
                 .onSuccess {
                     _feedback.emit(FeedbackEvent.Message("Custom dhikr saved."))
                 }

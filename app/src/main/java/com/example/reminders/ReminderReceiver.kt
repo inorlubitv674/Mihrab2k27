@@ -51,14 +51,24 @@ class ReminderReceiver : BroadcastReceiver() {
                 "${prayer.arabicName} — take a calm moment to pray."
             }
 
-            val notification = NotificationCompat.Builder(context, PrayerReminderScheduler.CHANNEL_ID)
+            val channelId = PrayerReminderScheduler.activeChannelId(context)
+            val soundUri = PrayerReminderScheduler.resolveSoundUri(context)
+            val notificationBuilder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(contentIntent)
-                .build()
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                if (soundUri != null) {
+                    notificationBuilder.setSound(soundUri)
+                } else {
+                    notificationBuilder.setSilent(true)
+                }
+            }
+            val notification = notificationBuilder.build()
 
             try {
                 NotificationManagerCompat.from(context).notify(prayer.ordinal + 3000, notification)

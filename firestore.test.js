@@ -252,3 +252,131 @@ test("Tasbih state validates counters and bounded customPresets", async () => {
   }));
   await assertFails(tasbihRef.update({ customPresets: tooMany, updatedAt: pastDate(400) }));
 });
+
+test("Merge-set create/update parity mirrors MihrabRepository and rejects partial creates", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts1 = pastDate(5000);
+  const ts2 = pastDate(1000);
+
+  // Regression: partial merge on a new prayerLogs doc MUST fail rules
+  const badLogRef = aliceDb.doc(`users/${ALICE_UID}/prayerLogs/2026-12-22`);
+  await assertFails(
+    badLogRef.set(
+      {
+        userId: ALICE_UID,
+        dateKey: "2026-12-22",
+        statuses: { fajr: "ON_TIME" },
+        updatedAt: ts1,
+      },
+      { merge: true }
+    )
+  );
+
+  // Full merge-create on new prayerLogs/2026-12-21 succeeds
+  const logRef = aliceDb.doc(`users/${ALICE_UID}/prayerLogs/2026-12-21`);
+  await assertSucceeds(
+    logRef.set(
+      makePrayerLog(ALICE_UID, "2026-12-21", {
+        statuses: {
+          fajr: "ON_TIME",
+          dhuhr: "UNLOGGED",
+          asr: "UNLOGGED",
+          maghrib: "UNLOGGED",
+          isha: "UNLOGGED",
+        },
+        jamaahFlags: {
+          fajr: false,
+          dhuhr: false,
+          asr: false,
+          maghrib: false,
+          isha: false,
+        },
+        completedCount: 1,
+        createdAt: ts1,
+        updatedAt: ts1,
+      }),
+      { merge: true }
+    )
+  );
+
+  // Subsequent merge-update WITHOUT createdAt and with nested single-prayer status succeeds
+  await assertSucceeds(
+    logRef.set(
+      {
+        userId: ALICE_UID,
+        dateKey: "2026-12-21",
+        statuses: { dhuhr: "ON_TIME" },
+        completedCount: 2,
+        updatedAt: ts2,
+      },
+      { merge: true }
+    )
+  );
+
+  // Toggle jamaah merge-update WITHOUT createdAt succeeds
+  await assertSucceeds(
+    logRef.set(
+      {
+        userId: ALICE_UID,
+        dateKey: "2026-12-21",
+        jamaahFlags: { dhuhr: true },
+        completedCount: 2,
+        updatedAt: ts2,
+      },
+      { merge: true }
+    )
+  );
+
+  // Full merge-create + merge-update on qaza/ledger succeeds
+  const ledgerRef = aliceDb.doc(`users/${ALICE_UID}/qaza/ledger`);
+  await assertSucceeds(
+    ledgerRef.set(
+      makeQazaLedger(ALICE_UID, {
+        remaining: { fajr: 1, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 },
+        totalMadeUp: 0,
+        createdAt: ts1,
+        updatedAt: ts1,
+      }),
+      { merge: true }
+    )
+  );
+  await assertSucceeds(
+    ledgerRef.set(
+      {
+        userId: ALICE_UID,
+        remaining: { fajr: 0 },
+        totalMadeUp: 1,
+        updatedAt: ts2,
+      },
+      { merge: true }
+    )
+  );
+
+  // Full merge-create + merge-update on tasbih/state succeeds
+  const tasbihRef = aliceDb.doc(`users/${ALICE_UID}/tasbih/state`);
+  await assertSucceeds(
+    tasbihRef.set(
+      makeTasbihState(ALICE_UID, {
+        currentCount: 1,
+        roundsCompleted: 0,
+        lifetimeTotal: 1,
+        createdAt: ts1,
+        updatedAt: ts1,
+      }),
+      { merge: true }
+    )
+  );
+  await assertSucceeds(
+    tasbihRef.set(
+      {
+        userId: ALICE_UID,
+        currentCount: 2,
+        targetCount: 33,
+        lifetimeTotal: 2,
+        updatedAt: ts2,
+      },
+      { merge: true }
+    )
+  );
+});
+

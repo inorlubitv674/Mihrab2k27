@@ -1,13 +1,18 @@
 package com.example.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +60,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -216,14 +225,15 @@ fun TodayScreen(
                 }
             }
 
-            // 7-Day Date Strip
+            // 7-Day Date Strip (always centered on today)
             item {
-                val weekDates = remember(today) { (6 downTo 0).map { today.minusDays(it.toLong()) } }
+                val weekDates = remember(today) { (-3..3).map { today.plusDays(it.toLong()) } }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     weekDates.forEach { day ->
                         val isSelected = day == selectedDate
@@ -234,7 +244,9 @@ fun TodayScreen(
                             completedCount = dayDone,
                             isSelected = isSelected,
                             isToday = day == today,
-                            onClick = { selectedDate = day }
+                            isFuture = day.isAfter(today),
+                            onClick = { selectedDate = day },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -489,20 +501,71 @@ private fun DayChip(
     completedCount: Int,
     isSelected: Boolean,
     isToday: Boolean,
-    onClick: () -> Unit
+    isFuture: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.primary
+            isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.surface
+        },
         label = "day_chip_bg"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.onPrimary
+            isToday -> MaterialTheme.colorScheme.onPrimaryContainer
+            isFuture -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+            else -> MaterialTheme.colorScheme.onSurface
+        },
         label = "day_chip_fg"
     )
     val dotColor = when {
         completedCount == 5 -> if (isSelected) MihrabTheme.colors.goldDecorative else MihrabTheme.colors.onTime
-        completedCount > 0 -> if (isSelected) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+        completedCount > 0 -> if (isSelected) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        isToday && !isSelected -> MaterialTheme.colorScheme.primary
         else -> Color.Transparent
+    }
+
+    val goldGlow = MihrabTheme.colors.goldDecorative
+    val glowPulse = if (isSelected) {
+        val transition = rememberInfiniteTransition(label = "selected_date_glow")
+        val alpha by transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.92f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "selected_date_glow_alpha"
+        )
+        alpha
+    } else {
+        0f
+    }
+
+    val glowModifier = if (isSelected) {
+        Modifier.drawBehind {
+            val baseRadius = 16.dp.toPx()
+            // Soft outer radiant glow rings
+            listOf(
+                6.dp.toPx() to 0.16f,
+                3.5.dp.toPx() to 0.30f,
+                1.5.dp.toPx() to 0.52f
+            ).forEach { (spread, alphaFactor) ->
+                drawRoundRect(
+                    color = goldGlow.copy(alpha = alphaFactor * glowPulse),
+                    topLeft = Offset(-spread, -spread),
+                    size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                    cornerRadius = CornerRadius(baseRadius + spread, baseRadius + spread),
+                    style = Stroke(width = (spread * 0.9f).coerceAtLeast(1.5.dp.toPx()))
+                )
+            }
+        }
+    } else {
+        Modifier
     }
 
     Surface(
@@ -510,28 +573,53 @@ private fun DayChip(
         shape = RoundedCornerShape(16.dp),
         color = bgColor,
         border = BorderStroke(
-            width = if (isToday && !isSelected) 1.5.dp else 1.dp,
-            color = if (isToday && !isSelected) MaterialTheme.colorScheme.primary else MihrabTheme.colors.cardBorder
+            width = when {
+                isSelected -> 2.dp
+                isToday -> 1.5.dp
+                else -> 1.dp
+            },
+            color = when {
+                isSelected -> goldGlow.copy(alpha = (0.72f + 0.28f * glowPulse).coerceIn(0f, 1f))
+                isToday -> MaterialTheme.colorScheme.primary
+                else -> MihrabTheme.colors.cardBorder
+            }
         ),
-        modifier = Modifier
-            .width(54.dp)
-            .testTag("day_chip_${date.dayOfMonth}")
+        shadowElevation = if (isSelected) 6.dp else 0.dp,
+        modifier = modifier
+            .then(glowModifier)
+            .semantics {
+                contentDescription = buildString {
+                    if (isToday) append("Today, ")
+                    append(date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()))
+                    append(" ")
+                    append(date.dayOfMonth)
+                    append(", ")
+                    append(completedCount)
+                    append(" of 5 prayers complete")
+                }
+            }
+            .testTag(if (isToday) "day_chip_today" else "day_chip_${date.dayOfMonth}")
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp, horizontal = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(3),
                 style = MaterialTheme.typography.labelSmall,
-                color = contentColor.copy(alpha = if (isSelected) 0.85f else 0.7f)
+                fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal,
+                color = contentColor.copy(alpha = if (isSelected || isToday) 0.95f else 0.72f),
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = date.dayOfMonth.toString(),
                 style = TabularNumeralStyle.copy(
                     fontSize = MaterialTheme.typography.titleMedium.fontSize,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.SemiBold
                 ),
                 color = contentColor
             )
@@ -739,7 +827,7 @@ private fun StatusActionPill(
         color = bg,
         contentColor = fg,
         modifier = modifier
-            .height(40.dp)
+            .height(48.dp)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Text(

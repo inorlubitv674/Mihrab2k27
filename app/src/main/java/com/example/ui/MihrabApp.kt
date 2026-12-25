@@ -116,7 +116,16 @@ fun MihrabApp(currentUserId: String) {
     val errorMsg = (prefsUi as? UiState.Error)?.message ?: (logsUi as? UiState.Error)?.message
 
     var selectedTab by rememberSaveable { mutableStateOf(MihrabDestination.TODAY) }
+    var showTourReplay by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    if (showTourReplay) {
+        AppTourScreen(
+            isReplay = true,
+            onFinish = { showTourReplay = false }
+        )
+        return
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.feedback.collect { event ->
@@ -244,6 +253,7 @@ fun MihrabApp(currentUserId: String) {
                                 onUpdateHijriOffset = viewModel::updateHijriOffset,
                                 onToggleReminders = viewModel::updateRemindersEnabled,
                                 onSelectLeadTime = viewModel::updateLeadTime,
+                                onOpenTour = { showTourReplay = true },
                                 onSignOut = {
                                     signOutFromGoogle(credentialManager, scope)
                                 }

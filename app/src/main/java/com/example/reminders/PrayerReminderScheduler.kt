@@ -14,6 +14,7 @@ import androidx.core.net.toUri
 import com.example.data.Prayer
 import com.example.data.UserPreferences
 import com.example.domain.PrayerTimeCalculator
+import com.example.domain.ReminderPlanner
 import com.example.widget.MihrabWidgetUpdater
 import java.time.Instant
 
@@ -150,26 +151,27 @@ object PrayerReminderScheduler {
             )
             if (!prefs.remindersEnabled || !prefs.isReminderOn(prayer)) {
                 alarmManager.cancel(pendingIntent)
+                alarmManager.cancel(buildSnoozePendingIntent(appContext, prayer, "", ""))
                 return@forEach
             }
 
-            val leadSeconds = prefs.leadTimeMinutes * 60L
-            val todayTrigger = todaySchedule.timeFor(prayer).minusSeconds(leadSeconds)
-            val chosenPrayerTime = if (todayTrigger.isAfter(now)) {
-                todaySchedule.timeFor(prayer)
-            } else {
-                tomorrowSchedule.timeFor(prayer)
-            }
-            val triggerAt = chosenPrayerTime.minusSeconds(leadSeconds)
-            val formattedTime = PrayerTimeCalculator.formatLocalTime(chosenPrayerTime, zoneId)
+            val reminder = ReminderPlanner.nextTrigger(
+                now = now,
+                todayPrayerTime = todaySchedule.timeFor(prayer),
+                tomorrowPrayerTime = tomorrowSchedule.timeFor(prayer),
+                leadMinutes = prefs.leadTimeMinutes,
+                zoneId = zoneId
+            )
+            val formattedTime = PrayerTimeCalculator.formatLocalTime(reminder.prayerTime, zoneId)
             val scheduledIntent = buildPendingIntent(
                 context = appContext,
                 prayer = prayer,
-                leadMinutes = prefs.leadTimeMinutes,
-                formattedTime = formattedTime
+                leadMinutes = reminder.leadMinutes,
+                formattedTime = formattedTime,
+                dateKey = reminder.dateKey
             )
 
-            scheduleExactOrFallback(alarmManager, triggerAt.toEpochMilli(), scheduledIntent, appContext)
+            scheduleExactOrFallback(alarmManager, reminder.triggerAt.toEpochMilli(), scheduledIntent, appContext)
         }
     }
 
@@ -255,13 +257,15 @@ object PrayerReminderScheduler {
         context: Context,
         prayer: Prayer,
         leadMinutes: Int,
-        formattedTime: String
+        formattedTime: String,
+        dateKey: String? = null
     ): PendingIntent {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = "com.example.ACTION_PRAYER_REMINDER_${prayer.name}"
             putExtra(EXTRA_PRAYER_KEY, prayer.key)
             putExtra(EXTRA_LEAD_MINUTES, leadMinutes)
             putExtra(EXTRA_FORMATTED_TIME, formattedTime)
+            if (dateKey != null) putExtra(EXTRA_DATE_KEY, dateKey)
         }
         return PendingIntent.getBroadcast(
             context,

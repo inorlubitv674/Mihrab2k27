@@ -10,6 +10,7 @@ import com.example.data.UserPreferences
 import com.example.domain.CountryDefaults
 import com.example.domain.PrayerTimeCalculator
 import com.example.domain.QiblaCalculator
+import com.example.domain.ReminderPlanner
 import com.example.domain.StreakCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -144,6 +145,76 @@ class PrayerDomainUnitTest {
         assertEquals(26, metrics.completedLast30Days)
         assertEquals(26f / 150f, metrics.completionRate30Days, 0.0001f)
         assertEquals(28, metrics.heatmapDays.size)
+    }
+
+    @Test
+    fun reminderPlannerDoesNotSkipPrayerWhenEarlyWindowHasStarted() {
+        val zone = ZoneId.of("UTC")
+        val now = Instant.parse("2026-12-24T04:50:00Z")
+        val todayPrayer = Instant.parse("2026-12-24T05:00:00Z")
+        val tomorrowPrayer = Instant.parse("2026-12-25T05:00:00Z")
+
+        val result = ReminderPlanner.nextTrigger(now, todayPrayer, tomorrowPrayer, 15, zone)
+
+        assertEquals(todayPrayer, result.triggerAt)
+        assertEquals(0, result.leadMinutes)
+        assertEquals("2026-12-24", result.dateKey)
+    }
+
+    @Test
+    fun reminderPlannerUsesEarlyTriggerAndCarriesPrayerDate() {
+        val zone = ZoneId.of("UTC")
+        val todayPrayer = Instant.parse("2026-12-24T05:00:00Z")
+        val tomorrowPrayer = Instant.parse("2026-12-25T05:00:00Z")
+
+        val early = ReminderPlanner.nextTrigger(
+            Instant.parse("2026-12-24T04:00:00Z"),
+            todayPrayer,
+            tomorrowPrayer,
+            15,
+            zone
+        )
+        assertEquals(Instant.parse("2026-12-24T04:45:00Z"), early.triggerAt)
+        assertEquals(15, early.leadMinutes)
+        assertEquals("2026-12-24", early.dateKey)
+
+        val nextDay = ReminderPlanner.nextTrigger(
+            Instant.parse("2026-12-24T05:01:00Z"),
+            todayPrayer,
+            tomorrowPrayer,
+            15,
+            zone
+        )
+        assertEquals(Instant.parse("2026-12-25T04:45:00Z"), nextDay.triggerAt)
+        assertEquals("2026-12-25", nextDay.dateKey)
+    }
+
+    @Test
+    fun reminderPlannerUsesLocalPrayerDateNearMidnight() {
+        val result = ReminderPlanner.nextTrigger(
+            now = Instant.parse("2026-12-25T03:00:00Z"),
+            todayPrayerTime = Instant.parse("2026-12-25T04:30:00Z"),
+            tomorrowPrayerTime = Instant.parse("2026-12-26T04:30:00Z"),
+            leadMinutes = 0,
+            zoneId = ZoneId.of("America/New_York")
+        )
+
+        assertEquals("2026-12-24", result.dateKey)
+        assertEquals(Instant.parse("2026-12-25T04:30:00Z"), result.triggerAt)
+    }
+
+    @Test
+    fun reminderPlannerFallbackNeverReturnsPastTrigger() {
+        val now = Instant.parse("2026-12-24T05:00:00Z")
+        val result = ReminderPlanner.nextTrigger(
+            now = now,
+            todayPrayerTime = now.minusSeconds(3600),
+            tomorrowPrayerTime = now.minusSeconds(1800),
+            leadMinutes = 15,
+            zoneId = ZoneId.of("UTC")
+        )
+
+        assertTrue(result.triggerAt.isAfter(now))
     }
 
     @Test

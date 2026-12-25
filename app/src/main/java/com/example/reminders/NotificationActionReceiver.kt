@@ -41,9 +41,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         )
         val cachedPrefs = LocalPreferencesCache.load(context)
         val zoneId = PrayerTimeCalculator.resolveZoneId(cachedPrefs?.timezoneId ?: "Asia/Riyadh")
+        val todayKey = StreakCalculator.formatDateKey(LocalDate.now(zoneId))
         val dateKey = intent.getStringExtra(PrayerReminderScheduler.EXTRA_DATE_KEY)
-            ?.takeIf { it.length == 10 }
-            ?: StreakCalculator.formatDateKey(LocalDate.now(zoneId))
+            ?.let { StreakCalculator.parseDateKey(it) }
+            ?.let { StreakCalculator.formatDateKey(it) }
+            ?: todayKey
 
         // Always dismiss the notification immediately for crisp feedback
         NotificationManagerCompat.from(context).cancel(notificationId)
@@ -64,7 +66,13 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 } else {
                     PrayerStatus.LATE
                 }
-                LocalPreferencesCache.updateTodayPrayerStatus(context, dateKey, prayer, targetStatus)
+                LocalPreferencesCache.updateTodayPrayerStatus(
+                    context = context,
+                    dateKey = dateKey,
+                    prayer = prayer,
+                    status = targetStatus,
+                    todayDateKey = todayKey
+                )
                 runCatching { MihrabWidgetUpdater.updateAll(context) }
 
                 val uid = Firebase.auth.currentUser?.uid ?: return
@@ -130,9 +138,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
             QazaLedger(
                 userId = uid,
                 remaining = Prayer.entries.associateWith { p ->
-                    ((remRaw?.get(p.key) as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+                    ((remRaw?.get(p.key) as? Number)?.toLong() ?: 0L)
+                        .coerceIn(0L, MihrabRepository.MAX_QAZA_PER_PRAYER.toLong()).toInt()
                 },
-                totalMadeUp = ((ledgerSnap.get("totalMadeUp") as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+                totalMadeUp = ((ledgerSnap.get("totalMadeUp") as? Number)?.toLong() ?: 0L)
+                    .coerceIn(0L, MihrabRepository.MAX_TOTAL_MADE_UP.toLong()).toInt()
             )
         } else {
             QazaLedger(userId = uid)

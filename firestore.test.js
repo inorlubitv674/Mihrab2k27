@@ -251,6 +251,25 @@ test("Tasbih state validates counters and bounded customPresets", async () => {
     target: 33,
   }));
   await assertFails(tasbihRef.update({ customPresets: tooMany, updatedAt: pastDate(400) }));
+
+  const validPreset = { id: "custom_1", label: "Salawat", arabic: "ﷺ", target: 100 };
+  const secondValidPreset = { id: "custom_2", label: "Istighfar", arabic: "", target: 33 };
+  await assertSucceeds(
+    tasbihRef.update({ customPresets: [validPreset, secondValidPreset], updatedAt: pastDate(450) })
+  );
+  // Every entry, not just the first, must satisfy the schema.
+  await assertFails(
+    tasbihRef.update({
+      customPresets: [validPreset, { ...secondValidPreset, target: 0 }],
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    tasbihRef.update({
+      customPresets: [validPreset, { id: "custom_3", label: "Missing target", arabic: "" }],
+      updatedAt: pastDate(400),
+    })
+  );
 });
 
 test("Merge-set create/update parity mirrors MihrabRepository and rejects partial creates", async () => {

@@ -29,7 +29,8 @@ class ReminderReceiver : BroadcastReceiver() {
         val cachedPrefs = LocalPreferencesCache.load(context)
         val zoneId = PrayerTimeCalculator.resolveZoneId(cachedPrefs?.timezoneId ?: "Asia/Riyadh")
         val dateKey = intent.getStringExtra(PrayerReminderScheduler.EXTRA_DATE_KEY)
-            ?.takeIf { it.length == 10 }
+            ?.let { StreakCalculator.parseDateKey(it) }
+            ?.let { StreakCalculator.formatDateKey(it) }
             ?: StreakCalculator.formatDateKey(LocalDate.now(zoneId))
         val notificationId = prayer.ordinal + 3000
 

@@ -270,7 +270,8 @@ fun MihrabApp(
                                 onOpenTour = { showTourReplay = true },
                                 onSignOut = {
                                     signOutFromGoogle(credentialManager, scope)
-                                }
+                                },
+                                onRefreshReminders = viewModel::refreshReminders
                             )
                         }
                     }

@@ -135,10 +135,20 @@ object LocalPreferencesCache {
         context: Context,
         dateKey: String,
         prayer: Prayer,
-        status: PrayerStatus
+        status: PrayerStatus,
+        /** When supplied, stale notifications for other dates are ignored. */
+        todayDateKey: String? = null
     ) {
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val isNewDay = sp.getString(KEY_TODAY_LOG_DATE, null) != dateKey
+        if (todayDateKey != null && dateKey != todayDateKey) return
+
+        val cachedDate = sp.getString(KEY_TODAY_LOG_DATE, null)
+        // ISO date keys sort chronologically. Never let an older notification
+        // overwrite a newer day's widget snapshot, including when a caller
+        // supplies the explicit today key.
+        if (cachedDate != null && dateKey < cachedDate) return
+
+        val isNewDay = cachedDate != dateKey
         sp.edit {
             if (isNewDay) {
                 putString(KEY_TODAY_LOG_DATE, dateKey)

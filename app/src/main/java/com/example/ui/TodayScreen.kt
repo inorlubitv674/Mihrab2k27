@@ -97,11 +97,14 @@ fun TodayScreen(
     onOpenSettings: () -> Unit
 ) {
     val zoneId = remember(prefs.timezoneId) { PrayerTimeCalculator.resolveZoneId(prefs.timezoneId) }
+    // The countdown only needs minute-level precision, so tick every 15s
+    // instead of every second. The old 1s ticker recomposed the whole
+    // LazyColumn 60x/minute and competed with taps on the main thread.
     var now by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
         while (true) {
+            delay(15_000L)
             now = Instant.now()
-            delay(1_000L)
         }
     }
 

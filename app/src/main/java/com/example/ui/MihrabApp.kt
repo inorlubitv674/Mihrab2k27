@@ -98,10 +98,20 @@ fun MihrabApp(currentUserId: String) {
     val isFetchingGps by viewModel.isFetchingGps.collectAsStateWithLifecycle()
     val plannerState by viewModel.plannerState.collectAsStateWithLifecycle()
 
-    val prefs = (prefsUi as? UiState.Success)?.data ?: UserPreferences(userId = currentUserId)
-    val logs: Map<String, PrayerLog> = (logsUi as? UiState.Success)?.data ?: emptyMap()
-    val qazaLedger = (qazaUi as? UiState.Success)?.data ?: QazaLedger(userId = currentUserId)
-    val tasbihState = (tasbihUi as? UiState.Success)?.data ?: TasbihState(userId = currentUserId)
+    // Memoized so fallback instances stay stable across recompositions and
+    // downstream remember(prefs)/remember(logs) keys don't invalidate needlessly.
+    val prefs = remember(prefsUi, currentUserId) {
+        (prefsUi as? UiState.Success)?.data ?: UserPreferences(userId = currentUserId)
+    }
+    val logs: Map<String, PrayerLog> = remember(logsUi) {
+        (logsUi as? UiState.Success)?.data ?: emptyMap()
+    }
+    val qazaLedger = remember(qazaUi, currentUserId) {
+        (qazaUi as? UiState.Success)?.data ?: QazaLedger(userId = currentUserId)
+    }
+    val tasbihState = remember(tasbihUi, currentUserId) {
+        (tasbihUi as? UiState.Success)?.data ?: TasbihState(userId = currentUserId)
+    }
     val isLoading = prefsUi is UiState.Loading || logsUi is UiState.Loading
     val errorMsg = (prefsUi as? UiState.Error)?.message ?: (logsUi as? UiState.Error)?.message
 
